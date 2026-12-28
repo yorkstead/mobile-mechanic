@@ -161,17 +161,22 @@ export function parseRuntimeConfig(
 ): RuntimeConfig {
   const issues: string[] = [];
 
-  const rawAppMode = normalizeOptional(env.APP_MODE) ?? "public-demo";
-  const parsedAppMode = appModeSchema.safeParse(rawAppMode);
-  if (!parsedAppMode.success) {
-    issues.push(
-      `APP_MODE must be one of ${APP_MODES.join(", ")}.`,
-    );
+  const rawAppMode = normalizeOptional(env.APP_MODE);
+  let parsedAppModeValue: AppMode | undefined;
+  if (!rawAppMode) {
+    issues.push(`APP_MODE is required and must be one of ${APP_MODES.join(", ")}.`);
+  } else {
+    const parsedAppMode = appModeSchema.safeParse(rawAppMode);
+    if (!parsedAppMode.success) {
+      issues.push(
+        `APP_MODE is invalid; must be one of ${APP_MODES.join(", ")}.`,
+      );
+    } else {
+      parsedAppModeValue = parsedAppMode.data;
+    }
   }
-  const appMode: AppMode = parsedAppMode.success
-    ? parsedAppMode.data
-    : "public-demo";
 
+  const appMode: AppMode | undefined = parsedAppModeValue;
   const isDemoMode = appMode === "public-demo" || appMode === "client-demo";
   const isProductionMode = appMode === "production";
   const isSelfHostedMode = appMode === "self-hosted";
@@ -296,52 +301,54 @@ export function parseRuntimeConfig(
     }
   }
 
-  // Enforce strict mode isolation rules
-  if (isDemoMode) {
-    if (paymentProvider === "stripe") {
-      issues.push(
-        `PAYMENT_PROVIDER cannot be "stripe" when APP_MODE is "${appMode}". Demo modes must use "demo".`,
-      );
-    }
-    if (emailProvider === "resend" || emailProvider === "smtp") {
-      issues.push(
-        `EMAIL_PROVIDER cannot be "${emailProvider}" when APP_MODE is "${appMode}". Demo modes must use "demo_outbox".`,
-      );
-    }
-    for (const envName of STRIPE_KEY_ENV_NAMES) {
-      const value = normalizeOptional(env[envName]);
-      if (value && isLiveStripeKey(value)) {
+  // Enforce strict mode isolation rules only once APP_MODE is valid
+  if (appMode !== undefined) {
+    if (isDemoMode) {
+      if (paymentProvider === "stripe") {
         issues.push(
-          `Live Stripe credential detected in ${envName} while APP_MODE is "${appMode}". Production payment credentials are forbidden in demo modes.`,
+          `PAYMENT_PROVIDER cannot be "stripe" when APP_MODE is "${appMode}". Demo modes must use "demo".`,
         );
       }
-    }
-  } else if (isProductionMode) {
-    if (paymentProvider === "demo") {
-      issues.push(
-        'PAYMENT_PROVIDER cannot be "demo" when APP_MODE is "production".',
-      );
-    }
-    if (emailProvider === "demo_outbox") {
-      issues.push(
-        'EMAIL_PROVIDER cannot be "demo_outbox" when APP_MODE is "production".',
-      );
-    }
-    if (storageProvider === "local") {
-      issues.push(
-        'PHOTO_STORAGE_PROVIDER cannot be "local" when APP_MODE is "production".',
-      );
-    }
-  } else if (isSelfHostedMode) {
-    if (paymentProvider === "demo") {
-      issues.push(
-        'PAYMENT_PROVIDER cannot be "demo" when APP_MODE is "self-hosted".',
-      );
-    }
-    if (emailProvider === "demo_outbox") {
-      issues.push(
-        'EMAIL_PROVIDER cannot be "demo_outbox" when APP_MODE is "self-hosted".',
-      );
+      if (emailProvider === "resend" || emailProvider === "smtp") {
+        issues.push(
+          `EMAIL_PROVIDER cannot be "${emailProvider}" when APP_MODE is "${appMode}". Demo modes must use "demo_outbox".`,
+        );
+      }
+      for (const envName of STRIPE_KEY_ENV_NAMES) {
+        const value = normalizeOptional(env[envName]);
+        if (value && isLiveStripeKey(value)) {
+          issues.push(
+            `Live Stripe credential detected in ${envName} while APP_MODE is "${appMode}". Production payment credentials are forbidden in demo modes.`,
+          );
+        }
+      }
+    } else if (isProductionMode) {
+      if (paymentProvider === "demo") {
+        issues.push(
+          'PAYMENT_PROVIDER cannot be "demo" when APP_MODE is "production".',
+        );
+      }
+      if (emailProvider === "demo_outbox") {
+        issues.push(
+          'EMAIL_PROVIDER cannot be "demo_outbox" when APP_MODE is "production".',
+        );
+      }
+      if (storageProvider === "local") {
+        issues.push(
+          'PHOTO_STORAGE_PROVIDER cannot be "local" when APP_MODE is "production".',
+        );
+      }
+    } else if (isSelfHostedMode) {
+      if (paymentProvider === "demo") {
+        issues.push(
+          'PAYMENT_PROVIDER cannot be "demo" when APP_MODE is "self-hosted".',
+        );
+      }
+      if (emailProvider === "demo_outbox") {
+        issues.push(
+          'EMAIL_PROVIDER cannot be "demo_outbox" when APP_MODE is "self-hosted".',
+        );
+      }
     }
   }
 
@@ -350,7 +357,7 @@ export function parseRuntimeConfig(
     issues,
   );
 
-  if (issues.length > 0) {
+  if (issues.length > 0 || !appMode) {
     throw new RuntimeConfigError(issues);
   }
 

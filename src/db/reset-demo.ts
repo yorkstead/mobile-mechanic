@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { RuntimeConfig } from "@/config/runtime";
 import type { AppDatabase } from "./index";
@@ -147,10 +147,13 @@ export function assertSafeCliDemoDatabaseUrl(
   }
 }
 
-export function buildDemoSeedTenant(runtimeConfig: RuntimeConfig): NewTenant {
+export function buildDemoSeedTenant(
+  runtimeConfig: RuntimeConfig,
+  tenantId: string = DEMO_TENANT_ID,
+): NewTenant {
   const isClientDemo = runtimeConfig.appMode === "client-demo";
   return {
-    id: DEMO_TENANT_ID,
+    id: tenantId,
     slug: runtimeConfig.defaultTenantSlug,
     businessName: isClientDemo
       ? runtimeConfig.branding.businessName
@@ -189,17 +192,25 @@ export async function resetDemoDatabase(params: {
   db: AppDatabase;
   runtimeConfig: RuntimeConfig;
   authContext: unknown;
+  expectedTenantId?: string;
 }): Promise<DemoResetResult> {
   const verifiedAuth = assertDemoResetAuthorized(
     params.runtimeConfig,
     params.authContext,
+    { expectedTenantId: params.expectedTenantId },
   );
-  const seedTenant = buildDemoSeedTenant(params.runtimeConfig);
+  const targetTenantId = verifiedAuth.tenantId;
+  const seedTenant = buildDemoSeedTenant(params.runtimeConfig, targetTenantId);
 
   return params.db.transaction(async (tx) => {
-    await tx.execute(
-      sql`TRUNCATE TABLE "audit_events", "tenants" RESTART IDENTITY CASCADE`,
-    );
+    // Delete strictly scoped to targetTenantId in child-to-parent order.
+    // Every future PR adding tenant-scoped tables MUST add a scoped
+    // `tx.delete(table).where(eq(table.tenantId, targetTenantId))` here
+    // and NEVER use global TRUNCATE.
+    await tx
+      .delete(auditEvents)
+      .where(eq(auditEvents.tenantId, targetTenantId));
+    await tx.delete(tenants).where(eq(tenants.id, targetTenantId));
 
     const [insertedTenant] = await tx
       .insert(tenants)

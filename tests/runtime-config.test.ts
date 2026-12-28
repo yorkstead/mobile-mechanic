@@ -7,8 +7,45 @@ import {
 } from "../src/config/runtime";
 
 describe("Runtime configuration (four-mode isolation)", () => {
-  test("defaults to public-demo with safe isolated providers", () => {
-    const config = parseRuntimeConfig({});
+  test("requires explicit valid APP_MODE and rejects missing or invalid values", () => {
+    for (const missingEnv of [
+      {},
+      { APP_MODE: "" },
+      { APP_MODE: "   " },
+      { NODE_ENV: "production" },
+      { VERCEL: "1", DATABASE_URL: "postgresql://user:pass@host.example/db" },
+    ]) {
+      assert.throws(
+        () => parseRuntimeConfig(missingEnv),
+        (err: unknown) => {
+          assert.ok(err instanceof RuntimeConfigError);
+          assert.ok(err.message.includes("APP_MODE is required"));
+          assert.ok(err.message.includes("public-demo"));
+          assert.ok(!err.message.includes("when APP_MODE is"));
+          return true;
+        },
+      );
+    }
+
+    for (const badMode of ["staging", "development", "demo", "PRODUCTION"]) {
+      assert.throws(
+        () =>
+          parseRuntimeConfig({
+            APP_MODE: badMode,
+            DATABASE_URL: "postgresql://user:pass@localhost:5432/app",
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof RuntimeConfigError);
+          assert.ok(err.message.includes("APP_MODE is invalid"));
+          assert.ok(!err.message.includes('when APP_MODE is "public-demo"'));
+          return true;
+        },
+      );
+    }
+  });
+
+  test("configures explicit public-demo with safe isolated providers", () => {
+    const config = parseRuntimeConfig({ APP_MODE: "public-demo" });
     assert.equal(config.appMode, "public-demo");
     assert.equal(config.isDemoMode, true);
     assert.equal(config.isProductionMode, false);

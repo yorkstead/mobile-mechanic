@@ -73,4 +73,25 @@ describe("/api/health handler", () => {
     const badText = await badConfig.text();
     assert.ok(!badText.includes("sk_live_MUST_NOT_LEAK"));
   });
+
+  test("returns 503 degraded without mode when APP_MODE is missing or invalid", async () => {
+    for (const env of [
+      { DATABASE_URL: "postgresql://u:p@localhost:5432/app" },
+      {
+        APP_MODE: "staging",
+        DATABASE_URL: "postgresql://u:p@localhost:5432/app",
+      },
+    ]) {
+      const res = await createHealthResponse({
+        env,
+        checkDb: async () => ({ ok: true }),
+      });
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get("Cache-Control"), "no-store");
+      const json = (await res.json()) as Record<string, unknown>;
+      assert.equal(json.status, "degraded");
+      assert.equal(json.db, "error");
+      assert.equal("mode" in json, false);
+    }
+  });
 });
