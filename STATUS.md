@@ -1,20 +1,20 @@
-# Active Milestone: Phase A — Canonical Specification & Implementation Plan (YS-MM-001)
+# Active Milestone: Phase B1 — PR 2a: Core Runtime, Foundation Schema & CI (YS-MM-001)
 
-- **Branch:** `spec/ys-mm-001` (base `main` @ `864afa20ccd8925f08d14d189ab8136d5307b7d5`)
+- **Branch:** `feat/pr-2a-foundation` (base `main` @ `440bcfdfe22be5e366c8d5c831f6987ddf36a47d`)
 - **Spec:** [`spec.md`](spec.md)
-- **Current Blocker:** Awaiting owner (Brandon York) review & merge approval of PR #1 and separate explicit authorization before starting PR 2a.
-- **Next Step:** Owner reviews and merges PR #1, completes separate operational actions (repo visibility → `private`, guardrail-protected config/package approvals, Bun alignment), and separately approves **PR 2a** on a new short-lived feature branch.
+- **Current Blocker:** Awaiting owner (Brandon York) review & merge approval of PR 2a and separate explicit authorization before starting **PR 2b**.
+- **Next Step:** Owner reviews and merges PR 2a, confirms separate operational actions (repo visibility → `private` before any pilot data/credentials), and separately approves **PR 2b** (Better Auth, tenant scoping, authenticated `POST /api/demo/reset`, tokens, storage/email abstractions, security tests).
 
 ---
 
-## Planned Implementation Boundaries (PRs 2a–6 Not Yet Authorized)
+## Planned Implementation Boundaries (PRs 2b–6 Not Yet Authorized)
 
-Each boundary below is an independent, reviewable PR. **PRs 2a–6 are planning boundaries only — none are authorized for implementation.** Every boundary requires its predecessor merged and explicit owner approval where noted.
+Each boundary below is an independent, reviewable PR. **PRs 2b–6 are planning boundaries only — none are authorized for implementation.** Every boundary requires its predecessor merged and explicit owner approval where noted.
 
 | PR | Scope | New Schema Tables | Authorization / Gating Status |
 | --- | --- | --- | --- |
-| **PR 1** | Canonical specification (`spec.md`) and implementation plan (`STATUS.md`) | None | **Authorized (Phase A — docs only)** |
-| **PR 2a** | Core runtime config, dual-driver DB, foundation schema, auth-context-gated `reset-demo.ts` core, `/api/health`, CI | `tenants`, `audit_events` (2 tables) | **Not authorized** — requires **PR #1 merged** + **separate explicit owner approval** (incl. guardrail-protected files & `bun add`) |
+| **PR 1** | Canonical specification (`spec.md`) and implementation plan (`STATUS.md`) | None | **Merged** (`main@440bcfdfe22be5e366c8d5c831f6987ddf36a47d`) |
+| **PR 2a** | Core runtime config, dual-driver DB, foundation schema, auth-context-gated `reset-demo.ts` core, `/api/health`, CI | `tenants`, `audit_events` (2 tables) | **Implemented in PR 2a** — awaiting owner review & merge |
 | **PR 2b** | Better Auth PostgreSQL sessions, `/login` + owner bootstrap CLI, `requireMechanicSession()` & `tenant_id` scoping helpers, authenticated/authorized `POST /api/demo/reset`, customer tokens, rate limiter, private storage & email abstractions, security tests | `users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`, `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox` (8 tables) | **Not authorized** — requires **PR 2a merged** + **separate explicit owner approval** |
 | **PR 3** | Business Settings, slot engine + `.ics`, customer booking flow & abuse protection, mechanic scheduling & `Today` agenda, appointment concurrency test suite | `service_offerings`, `availability_rules`, `availability_blocks`, `customers`, `vehicles`, `service_requests`, `appointments` (+ `btree_gist` exclusion constraint), `attachments` (8 tables) | **Not authorized** — requires **PR 2b merged** + owner approval |
 | **PR 4** | Jobs workspace, customers & multi-vehicle history, diagnostics, versioned estimates & exact-version approvals | `jobs`, `job_notes`, `estimates`, `estimate_lines`, `approval_events` (5 tables) + additive nullable `job_id` FKs on `appointments`, `attachments` | **Not authorized** — requires **PR 3 merged** + owner approval |
@@ -23,11 +23,11 @@ Each boundary below is an independent, reviewable PR. **PRs 2a–6 are planning 
 
 ---
 
-## Separate Owner-Approved Operational Actions (Outside Phase A)
+## Separate Owner-Approved Operational Actions (Outside PR 2a)
 
-- [ ] **GitHub Repository Visibility:** Change `yorkstead/mobile-mechanic` from `public` (`isPrivate: false`) to **`private`** before introducing any pilot data, credentials, or production integrations. *(Do NOT change during Phase A.)*
-- [ ] **PR 2a Guardrail-Protected Files (`AGENTS.md` §Mandatory Guardrails):** Explicitly authorize updates to `package.json` (rename from `yorkstead-starter`, add runtime/dev dependencies & `typecheck`/`db:*` scripts), `next.config.ts` (add `output: "standalone"` for Docker parity), `drizzle.config.ts`, and `.env.example`.
-- [ ] **Bun Toolchain Alignment:** Confirm whether to align devbox `bun 1.2.14` or `package.json` `"packageManager": "bun@1.4.5"` before modifying `bun.lock`.
+- [ ] **GitHub Repository Visibility:** Change `yorkstead/mobile-mechanic` from `public` (`isPrivate: false`) to **`private`** before introducing any pilot data, credentials, or production integrations. *(Do NOT change during PR 2a.)*
+- [x] **PR 2a Guardrail-Protected Files (`AGENTS.md` §Mandatory Guardrails):** Authorized in Phase B1 (`package.json`, `next.config.ts`, `drizzle.config.ts`, `.env.example`, `.gitignore`, Bun `1.4.5` lockfile alignment).
+- [x] **Bun Toolchain Alignment:** Aligned to `bun@1.4.5` matching `package.json` `"packageManager": "bun@1.4.5"`.
 - [ ] **Cloud Environment Provisioning (when ready):** Link dedicated Neon Postgres instance(s), private Blob storage, Resend credentials, and mechanic-owned Stripe credentials per deployment. Configure `mobile-mechanic.yorkstead.com` Vercel env vars strictly for `public-demo` only when authorized.
 
 ---
@@ -36,7 +36,7 @@ Each boundary below is an independent, reviewable PR. **PRs 2a–6 are planning 
 
 Execute **one unchecked task at a time** on a short-lived feature branch once the corresponding PR boundary is authorized by the owner. No shared SaaS administration, multi-tenant control plane, or Stripe Connect is built in v1.
 
-### PR 1 — Phase A: Baseline, Canonical Specification & Plan *(Authorized — Docs Only)*
+### PR 1 — Phase A: Baseline, Canonical Specification & Plan *(Merged)*
 - [x] **Task 1.1:** Read-only inspection of repository tree, GitHub metadata, Vercel team/project/domain mapping, and live `https://mobile-mechanic.yorkstead.com` response.
   - *Depends on:* None
   - *Acceptance Criteria:* Exact commit SHA, Vercel project ID, domain verification status, env var count, and missing starter files documented accurately.
@@ -45,22 +45,22 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
   - *Acceptance Criteria:* Zero parallel spec files created; all required YS-MM-001 sections and refinements reflected with no identifying pilot PII.
 - [x] **Task 1.3:** Update canonical `STATUS.md` with separate PR 1, PR 2a, PR 2b, PR 3–6 boundaries, table deferral mapping, dependencies, mode checks, concurrency test gates, acceptance criteria, and corrected handoff notes; update PR #1 against `main`.
   - *Depends on:* Task 1.2
-  - *Acceptance Criteria:* Only `spec.md` and `STATUS.md` modified on `spec/ys-mm-001`; documentation consistency checks pass; PR #1 updated and halted awaiting owner approval.
+  - *Acceptance Criteria:* Only `spec.md` and `STATUS.md` modified on `spec/ys-mm-001`; documentation consistency checks pass; PR #1 merged at `440bcfdfe22be5e366c8d5c831f6987ddf36a47d`.
 
-### PR 2a — Phase B1: Core Runtime, Foundation Schema & CI *(Not Authorized — Requires PR #1 Merged + Separate Owner Approval)*
-- [ ] **Task 2a.1:** Apply owner-approved updates to `package.json`, `next.config.ts` (`output: "standalone"`), `drizzle.config.ts`, and `.env.example`, and add `.github/workflows/ci.yml` (`tsc`, `lint`, `test`, `build`).
+### PR 2a — Phase B1: Core Runtime, Foundation Schema & CI *(Authorized — Ready for Review)*
+- [x] **Task 2a.1:** Apply owner-approved updates to `package.json`, `next.config.ts` (`output: "standalone"`), `drizzle.config.ts`, `.env.example`, and `.gitignore` (`!.env.example`), align Bun `1.4.5` lockfile, and add `.github/workflows/ci.yml` (`typecheck`, `lint`, `test`, `db:check`, `build`).
   - *Depends on:* PR #1 merged + separate explicit owner approval for guardrail-protected files & `bun add`
   - *Mode Check:* Verify scripts/env template cover all 4 `APP_MODE` values with zero committed secrets.
   - *Acceptance Criteria:* `bun run typecheck`, `bun run lint`, `bun test`, and `bun run build` produce `.next/standalone/server.js`.
-- [ ] **Task 2a.2:** Implement Zod-validated `src/config/runtime.ts`, dual-driver `src/db/index.ts` (`@neondatabase/serverless` + `pg`), and `GET /api/health`.
+- [x] **Task 2a.2:** Implement Zod-validated `src/config/runtime.ts`, tenant guard helper `src/db/tenant.ts`, dual-driver `src/db/index.ts` (`@neondatabase/serverless` + `pg`), `src/lib/health.ts`, and `GET /api/health`.
   - *Depends on:* Task 2a.1
-  - *Mode Check:* Startup guard rejects `sk_live_...` keys in `public-demo` and `client-demo`.
+  - *Mode Check:* Startup guard rejects `sk_live_...`, `rk_live_...`, and `pk_live_...` keys in `public-demo` and `client-demo` without echoing secret values.
   - *Acceptance Criteria:* Unit tests verify all 4 modes, live-key rejection in demo modes, driver switching, and `/api/health` returning minimal DTO without secrets.
-- [ ] **Task 2a.3:** Define PR 2a foundation Drizzle schema in `src/db/schema.ts` (**2 tables only:** `tenants`, `audit_events` — all remaining 27 tables deferred to their consuming PR per `spec.md` §4.2.1) and generate initial migration (`bunx drizzle-kit generate`).
+- [x] **Task 2a.3:** Define PR 2a foundation Drizzle schema in `src/db/schema.ts` (**2 tables only:** `tenants`, `audit_events` — all remaining 27 tables deferred to their consuming PR per `spec.md` §4.2.1) and generate initial migration (`drizzle/0000_woozy_la_nuit.sql`).
   - *Depends on:* Task 2a.2
-  - *Mode Check:* Standard PostgreSQL 16 types compatible with both Neon and local Docker Postgres; do NOT run `drizzle-kit push/migrate` without explicit confirmation & local DB check.
+  - *Mode Check:* Standard PostgreSQL 16 types compatible with both Neon and local Docker Postgres; no hosted DB migration executed.
   - *Acceptance Criteria:* Initial migration contains only `tenants` and `audit_events`, partial unique default-tenant index, and append-only audit indexes; zero premature feature tables or unused extensions.
-- [ ] **Task 2a.4:** Implement `src/db/reset-demo.ts` core library requiring a typed server-side authorization context (`{ isDemoMode: true, actorUserId, tenantId, role: "owner" }`) and CLI non-production safety guard — **NO HTTP reset endpoint in PR 2a** (deferred to PR 2b once Better Auth exists).
+- [x] **Task 2a.4:** Implement `src/db/reset-demo.ts` core library requiring a typed server-side authorization context (`{ isDemoMode: true, actorUserId, tenantId, role: "owner", source }`) and CLI non-production safety guard — **NO HTTP reset endpoint in PR 2a** (deferred to PR 2b once Better Auth exists).
   - *Depends on:* Task 2a.3
   - *Mode Check:* Rejects invocation immediately if `isDemoMode !== true`, `role !== "owner"`, or context fields are missing; `APP_MODE` or any flag alone cannot trigger reset.
   - *Acceptance Criteria:* Truncate/seed covers PR 2a tables (`tenants`, `audit_events`) with fictional zero-PII data; unit tests verify rejection in `production` / `self-hosted` and when auth context is missing or non-owner.
@@ -147,11 +147,12 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
 
 ## Handoff Notes (For Next Agent)
 
-### Corrected Repository Baseline (`main` @ `864afa20ccd8925f08d14d189ab8136d5307b7d5`)
-- **Starter-doc correction:** Prior `STATUS.md` incorrectly stated that `src/config/runtime.ts` and `src/db/index.ts` were already initialized. Verified on `main`: `src/config/runtime.ts`, `src/db/index.ts`, `src/db/schema.ts`, `src/db/reset-demo.ts`, `drizzle.config.ts`, `.env.example`, and `/api/health` **do not exist yet** and must be created starting in PR 2a.
-- **Actually present on `main`:** Next.js `16.5.1`, React `19.3.1`, Tailwind v4, `src/theme/*`, `src/components/*`, starter `src/app/page.tsx`, `Dockerfile`, `docker-compose.yml`, `tests/theme.test.ts` (8/8 passing). `package.json` is still named `"yorkstead-starter"`.
+### PR 2a Implemented Foundation (`feat/pr-2a-foundation`, base `main@440bcfdfe22be5e366c8d5c831f6987ddf36a47d`)
+- **Added/Updated Foundation:** `package.json` (`mobile-mechanic-os`, `bun@1.4.5`, scripts incl. `typecheck`/`test`/`db:*`/`validate`), `bun.lock` (aligned with Bun `1.4.5`), `next.config.ts` (`output: "standalone"`, `serverExternalPackages: ["pg"]`), `drizzle.config.ts`, `.env.example` (zero secrets), `.gitignore` (`!.env.example`), `src/app/layout.tsx` (variable Geist fonts fixing Turbopack HTTP 400), `src/config/runtime.ts`, `src/db/tenant.ts`, `src/db/schema.ts` (**2 tables only:** `tenants`, `audit_events`), `drizzle/0000_woozy_la_nuit.sql` (+ `meta/`), `src/db/index.ts`, `src/db/reset-demo.ts` (typed owner auth context, NO HTTP route), `src/lib/health.ts`, `src/app/api/health/route.ts`, `.github/workflows/ci.yml`, and 4 new test files (27/27 total tests passing).
+- **Verified Exact-Head Checks:** `bun 1.4.5`, `bun install --frozen-lockfile`, `next typegen && tsc --noEmit`, `eslint`, `bun test` (27 pass / 0 fail), `drizzle-kit check` & idempotent `drizzle-kit generate`, `next build` (`.next/standalone/server.js` verified), standalone smoke test (`503` without DB, `200` with disposable local `postgres:16-alpine`), and disposable local Postgres verification of `drizzle/0000_woozy_la_nuit.sql`, `tenants_single_default_unique` (`23505`), and `resetDemoDatabase` guards (`prod: 403`, `unauth: 401`). Container destroyed immediately after test.
+- **Not Executed:** Full `docker build` image run (only Next standalone server artifact tested directly under Bun `1.4.5`), Neon serverless WebSocket connectivity test against a live Neon database (no hosted DB provisioned/authorized in PR 2a), and GitHub Actions CI run (will execute upon PR push).
 
-### Verified Vercel & Domain Baseline (Read-Only, Unchanged in Phase A)
+### Verified Vercel & Domain Baseline (Read-Only, Unchanged in Phase A/B1)
 - **Team:** `yorkstead` (`team_XI1IATFyIjpgaeG0p5De46v5`, Pro)
 - **Project:** `mobile-mechanic` (`prj_evcSOXpeNe9TlzAFNW6ltb2kuD0O`, Next.js, Node `26.x`, Fluid Compute, `iad1`)
 - **Custom Domain:** `mobile-mechanic.yorkstead.com` (`verified: true`, `misconfigured: false`, Cloudflare DNS A records `64.29.17.1` / `64.29.17.65`)
@@ -159,11 +160,12 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
 - **Protection & Env:** SSO protection `all_except_custom_domains`; **0 project env vars** configured; team-level Neon & Supabase integrations exist but are **not** linked to this project.
 - **GitHub Visibility:** Currently **`public`** (`isPrivate: false`); target posture is **`private`** (separate owner-approved operational action before pilot data/credentials).
 
-### Technical Gotchas to Remember in PR 2a+
-1. **`next.config.ts` vs `Dockerfile`:** `next.config.ts` lacks `output: "standalone"`, which `Dockerfile` copies (`.next/standalone`). Update `next.config.ts` in PR 2a with owner approval.
-2. **Next.js 16 `cacheComponents: true` & `partialPrefetching: true`:** Dynamic routes reading cookies/sessions, headers, tokens, or live DB rows must wrap dynamic reads in `<Suspense>` / opt out of static caching cleanly to prevent build errors and cross-request leakage.
-3. **Bun version mismatch:** `package.json` declares `"packageManager": "bun@1.4.5"`, while this devbox runs `bun 1.2.14`. Verify before regenerating `bun.lock`.
+### Technical Gotchas to Remember in PR 2b+
+1. **Next.js 16 `next typegen`:** `src/app/layout.tsx` uses generated `LayoutProps`; `bun run typecheck` runs `next typegen && tsc --noEmit` so clean checkouts and CI pass before `next build`.
+2. **Next.js 16 `cacheComponents: true` & `partialPrefetching: true`:** Dynamic routes reading cookies/sessions, headers, tokens, or live DB rows must wrap dynamic reads in `<Suspense>` / avoid `export const dynamic = "force-dynamic"` (incompatible with `cacheComponents`).
+3. **Variable Google Fonts:** `Geist` and `Geist_Mono` in `src/app/layout.tsx` omit static `weight` arrays so Google Fonts serves the variable `wght@100..900` stylesheet (explicit static weight lists returned HTTP 400).
 4. **PostgreSQL `btree_gist` & `occupied_range`:** Deferred to **PR 3** migration when `appointments` is introduced. Store computed UTC `occupied_end_at` and define `occupied_range` as `tstzrange GENERATED ALWAYS AS (tstzrange(start_at, occupied_end_at, '[)')) STORED` to avoid PostgreSQL `STABLE` interval addition inside generated columns. Verify `btree_gist` on both Neon and local `postgres:16-alpine`.
-5. **No unauthenticated reset route:** `PR 2a` builds `src/db/reset-demo.ts` core requiring typed owner auth context only; `POST /api/demo/reset` is wired in `PR 2b` once Better Auth exists.
-6. **Dedicated deployment posture:** Keep `tenant_id` defense-in-depth on every business table; do NOT introduce shared SaaS administration, multi-tenant control planes, or Stripe Connect in v1.
-7. **No `node_modules` in baseline devbox:** Phase A left dependencies untouched (`bun test` runs zero-dependency `tests/theme.test.ts`). `tsc`, `eslint`, and `next build` begin executing in PR 2a once dependency install is authorized.
+5. **Authenticated demo reset (`PR 2b`):** `PR 2a` intentionally ships zero HTTP reset route. `POST /api/demo/reset` is wired in `PR 2b` once Better Auth sessions + `tenant_memberships` exist and must pass `{ isDemoMode: true, actorUserId, tenantId, role: "owner", source: "authenticated_session" }` into `resetDemoDatabase()`.
+6. **Neon driver note:** `src/db/index.ts` uses `Pool` from `@neondatabase/serverless` (`drizzle-orm/neon-serverless`) to preserve interactive transaction support (`db.transaction(...)` / `SELECT ... FOR UPDATE`). Test against an isolated Neon dev branch once provisioned/authorized in a later phase.
+7. **Dedicated deployment posture:** Keep `tenant_id` defense-in-depth on every business table; do NOT introduce shared SaaS administration, multi-tenant control planes, or Stripe Connect in v1.
+8. **Bun version:** Use `bun@1.4.5` (installed in `$HOME/.bun/bin` on this devbox; pinned in `package.json` and `.github/workflows/ci.yml`).
