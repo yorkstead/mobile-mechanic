@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "@/db";
 import {
@@ -155,6 +155,20 @@ export async function verifyCustomerAccessToken(
     return { ok: false, reason: "invalid" };
   }
 
+  // Validate expected UUID scopes before hitting PostgreSQL to avoid 22P02 errors.
+  if (
+    input.expectedTenantId !== undefined &&
+    !uuidSchema.safeParse(input.expectedTenantId).success
+  ) {
+    return { ok: false, reason: "scope_mismatch" };
+  }
+  if (
+    input.expectedResourceId !== undefined &&
+    !uuidSchema.safeParse(input.expectedResourceId).success
+  ) {
+    return { ok: false, reason: "scope_mismatch" };
+  }
+
   const candidateHash = hashCustomerToken(input.plaintextToken);
   const [record] = await db
     .select()
@@ -166,53 +180,102 @@ export async function verifyCustomerAccessToken(
     return { ok: false, reason: "invalid" };
   }
 
+  const matchesScope = (row: CustomerAccessToken): boolean => {
+    if (row.purpose !== input.expectedPurpose) return false;
+    if (
+      input.expectedResourceType &&
+      row.resourceType !== input.expectedResourceType
+    ) {
+      return false;
+    }
+    if (
+      input.expectedResourceId &&
+      row.resourceId !== input.expectedResourceId
+    ) {
+      return false;
+    }
+    if (input.expectedTenantId && row.tenantId !== input.expectedTenantId) {
+      return false;
+    }
+    return true;
+  };
+
   if (record.revokedAt !== null) {
     return { ok: false, reason: "revoked" };
   }
 
-  const now = input.now ?? new Date();
-  if (record.expiresAt.getTime() <= now.getTime()) {
+  const readNow = input.now ?? new Date();
+  if (record.expiresAt.getTime() <= readNow.getTime()) {
     return { ok: false, reason: "expired" };
   }
 
-  if (record.purpose !== input.expectedPurpose) {
-    return { ok: false, reason: "scope_mismatch" };
-  }
-  if (
-    input.expectedResourceType &&
-    record.resourceType !== input.expectedResourceType
-  ) {
-    return { ok: false, reason: "scope_mismatch" };
-  }
-  if (
-    input.expectedResourceId &&
-    record.resourceId !== input.expectedResourceId
-  ) {
-    return { ok: false, reason: "scope_mismatch" };
-  }
-  if (input.expectedTenantId && record.tenantId !== input.expectedTenantId) {
+  if (!matchesScope(record)) {
     return { ok: false, reason: "scope_mismatch" };
   }
 
   let effectiveRecord: CustomerAccessToken = record;
   if (input.recordUse !== false) {
+    const updateNow = input.now ?? new Date();
+    const expectedTenantId = input.expectedTenantId ?? record.tenantId;
+    const expectedResourceType =
+      input.expectedResourceType ?? record.resourceType;
+    const expectedResourceId = input.expectedResourceId ?? record.resourceId;
+
+    const updateConditions = [
+      eq(customerAccessTokens.id, record.id),
+      eq(customerAccessTokens.tokenHash, candidateHash),
+      eq(customerAccessTokens.tenantId, expectedTenantId),
+      eq(customerAccessTokens.purpose, input.expectedPurpose),
+      eq(customerAccessTokens.resourceType, expectedResourceType),
+      eq(customerAccessTokens.resourceId, expectedResourceId),
+      isNull(customerAccessTokens.revokedAt),
+      gt(customerAccessTokens.expiresAt, updateNow),
+    ];
+    if (input.now === undefined) {
+      updateConditions.push(
+        sql`${customerAccessTokens.expiresAt} > clock_timestamp()`,
+      );
+    }
+
     const [updated] = await db
       .update(customerAccessTokens)
       .set({
-        lastUsedAt: now,
+        lastUsedAt: updateNow,
         useCount: sql`${customerAccessTokens.useCount} + 1`,
       })
-      .where(
-        and(
-          eq(customerAccessTokens.id, record.id),
-          eq(customerAccessTokens.tenantId, record.tenantId),
-          isNull(customerAccessTokens.revokedAt),
-        ),
-      )
+      .where(and(...updateConditions))
       .returning();
 
     if (!updated) {
-      return { ok: false, reason: "revoked" };
+      // Re-read after failed atomic update to classify revocation, expiry, or scope races fail-closed.
+      const [latest] = await db
+        .select()
+        .from(customerAccessTokens)
+        .where(
+          and(
+            eq(customerAccessTokens.id, record.id),
+            eq(customerAccessTokens.tokenHash, candidateHash),
+          ),
+        )
+        .limit(1);
+
+      if (!latest || !digestsEqualConstantTime(latest.tokenHash, candidateHash)) {
+        return { ok: false, reason: "invalid" };
+      }
+      if (latest.revokedAt !== null) {
+        return { ok: false, reason: "revoked" };
+      }
+      if (!matchesScope(latest)) {
+        return { ok: false, reason: "scope_mismatch" };
+      }
+      const classifyNow = input.now ?? new Date();
+      if (
+        latest.expiresAt.getTime() <= classifyNow.getTime() ||
+        input.now === undefined
+      ) {
+        return { ok: false, reason: "expired" };
+      }
+      return { ok: false, reason: "invalid" };
     }
     effectiveRecord = updated;
   }

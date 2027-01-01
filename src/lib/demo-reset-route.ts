@@ -18,11 +18,12 @@ import {
 } from "@/lib/security/origin";
 import {
   consumeRateLimit,
-  extractClientIp,
+  resolveRateLimitClientIdentity,
   type RateLimitResult,
 } from "@/lib/security/rate-limit";
 
 export const DEMO_RESET_RATE_LIMIT = 5;
+export const DEMO_RESET_TENANT_RATE_LIMIT = 20;
 export const DEMO_RESET_WINDOW_SECONDS = 900; // 15 minutes
 
 const NO_STORE_HEADERS = {
@@ -123,19 +124,36 @@ export async function handleDemoResetRequest(
 
   // Gate 4: Bounded PostgreSQL-backed rate limiting (fails closed)
   const db = deps.getDbFn ? deps.getDbFn() : getDb(deps.env ?? process.env);
-  const clientIp = extractClientIp(request.headers);
-  const rateLimit = deps.checkRateLimitFn
+  const clientIdentity = resolveRateLimitClientIdentity(
+    request.headers,
+    runtimeConfig.trustedProxy,
+  );
+  const rateLimitIdentifier = `${session.tenantId}:${session.userId}:${clientIdentity.key}`;
+  let rateLimit = deps.checkRateLimitFn
     ? await deps.checkRateLimitFn({
         db,
-        identifier: `${session.tenantId}:${clientIp}`,
+        identifier: rateLimitIdentifier,
       })
     : await consumeRateLimit(db, {
         scope: "demo_reset",
-        identifier: `${session.tenantId}:${clientIp}`,
+        identifier: rateLimitIdentifier,
         limit: DEMO_RESET_RATE_LIMIT,
         windowSeconds: DEMO_RESET_WINDOW_SECONDS,
         failMode: "closed",
       });
+
+  if (rateLimit.allowed && !deps.checkRateLimitFn) {
+    const tenantRateLimit = await consumeRateLimit(db, {
+      scope: "demo_reset_tenant",
+      identifier: session.tenantId,
+      limit: DEMO_RESET_TENANT_RATE_LIMIT,
+      windowSeconds: DEMO_RESET_WINDOW_SECONDS,
+      failMode: "closed",
+    });
+    if (!tenantRateLimit.allowed) {
+      rateLimit = tenantRateLimit;
+    }
+  }
 
   if (!rateLimit.allowed) {
     return Response.json(

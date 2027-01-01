@@ -372,5 +372,72 @@ describe("Demo reset core authorization and PR 2b POST /api/demo/reset", () => {
     const json = (await okRes.json()) as Record<string, unknown>;
     assert.equal(json.status, "ok");
     assert.equal(json.tenantId, DEMO_TENANT_ID);
+
+    // 8. Rotating spoofed forwarding headers collapses to identical rate-limit identifiers
+    const seenNoneIdentifiers: string[] = [];
+    for (const fakeIp of ["192.0.2.1", "192.0.2.2"]) {
+      await handleDemoResetRequest(
+        makeReq("https://demo.example.com", {
+          "x-forwarded-for": fakeIp,
+          "x-real-ip": fakeIp,
+        }),
+        {
+          getRuntimeConfigFn: () => demoConfig, // default mode: none
+          requireSessionFn: async () => validSession,
+          getDbFn: () => fakeDb,
+          checkRateLimitFn: async ({ identifier }) => {
+            seenNoneIdentifiers.push(identifier);
+            return {
+              allowed: false,
+              remaining: 0,
+              limit: 5,
+              resetAt: new Date(Date.now() + 60_000),
+              retryAfterSeconds: 60,
+              degraded: false,
+            };
+          },
+        },
+      );
+    }
+    assert.deepEqual(seenNoneIdentifiers, [
+      `${DEMO_TENANT_ID}:${validSession.userId}:untrusted_client`,
+      `${DEMO_TENANT_ID}:${validSession.userId}:untrusted_client`,
+    ]);
+
+    const reverseProxyDemoConfig = parseRuntimeConfig({
+      APP_MODE: "public-demo",
+      DATABASE_URL: "postgresql://u:p@localhost:5432/demo",
+      BETTER_AUTH_URL: "https://demo.example.com",
+      TRUSTED_PROXY_MODE: "reverse-proxy",
+      TRUSTED_PROXY_HOPS: "1",
+    });
+    const seenProxyIdentifiers: string[] = [];
+    for (const spoofPrefix of ["192.0.2.10", "192.0.2.99"]) {
+      await handleDemoResetRequest(
+        makeReq("https://demo.example.com", {
+          "x-forwarded-for": `${spoofPrefix}, 198.51.100.42`,
+        }),
+        {
+          getRuntimeConfigFn: () => reverseProxyDemoConfig,
+          requireSessionFn: async () => validSession,
+          getDbFn: () => fakeDb,
+          checkRateLimitFn: async ({ identifier }) => {
+            seenProxyIdentifiers.push(identifier);
+            return {
+              allowed: false,
+              remaining: 0,
+              limit: 5,
+              resetAt: new Date(Date.now() + 60_000),
+              retryAfterSeconds: 60,
+              degraded: false,
+            };
+          },
+        },
+      );
+    }
+    assert.deepEqual(seenProxyIdentifiers, [
+      `${DEMO_TENANT_ID}:${validSession.userId}:ip:198.51.100.42`,
+      `${DEMO_TENANT_ID}:${validSession.userId}:ip:198.51.100.42`,
+    ]);
   });
 });

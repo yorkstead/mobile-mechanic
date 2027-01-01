@@ -14,7 +14,10 @@ import {
   OriginCheckError,
   assertSameOriginRequest,
 } from "@/lib/security/origin";
-import { consumeRateLimit, extractClientIp } from "@/lib/security/rate-limit";
+import {
+  consumeRateLimit,
+  resolveRateLimitClientIdentity,
+} from "@/lib/security/rate-limit";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store",
@@ -95,10 +98,13 @@ export async function handleDemoSignInRequest(request: Request): Promise<Respons
   }
 
   const db = getDb();
-  const clientIp = extractClientIp(request.headers);
+  const clientIdentity = resolveRateLimitClientIdentity(
+    request.headers,
+    runtimeConfig.trustedProxy,
+  );
   const rate = await consumeRateLimit(db, {
     scope: "demo_signin",
-    identifier: clientIp,
+    identifier: clientIdentity.key,
     limit: 20,
     windowSeconds: 900,
     failMode: "closed",

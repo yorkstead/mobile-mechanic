@@ -24,6 +24,18 @@ export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
 export const PAYMENT_PROVIDERS = ["demo", "stripe"] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
+export const TRUSTED_PROXY_MODES = [
+  "none",
+  "vercel",
+  "reverse-proxy",
+] as const;
+export type TrustedProxyMode = (typeof TRUSTED_PROXY_MODES)[number];
+
+export interface TrustedProxyConfig {
+  mode: TrustedProxyMode;
+  hops: number;
+}
+
 export interface TerminologyConfig {
   job: string;
   vehicle: string;
@@ -45,6 +57,7 @@ export interface RuntimeConfig {
   photoStorageDir: string;
   emailProvider: EmailProvider;
   paymentProvider: PaymentProvider;
+  trustedProxy: TrustedProxyConfig;
   branding: ResolvedCustomerTheme;
   terminology: TerminologyConfig;
   betterAuthSecret?: string;
@@ -410,6 +423,48 @@ export function parseRuntimeConfig(
 
   const blobReadWriteToken = normalizeOptional(env.BLOB_READ_WRITE_TOKEN);
 
+  // Validate explicit trusted-proxy policy for client IP extraction.
+  const rawTrustedProxyMode = normalizeOptional(env.TRUSTED_PROXY_MODE);
+  let trustedProxyMode: TrustedProxyMode =
+    normalizeOptional(env.VERCEL) === "1" ? "vercel" : "none";
+  if (rawTrustedProxyMode) {
+    const parsedProxyMode = z.enum(TRUSTED_PROXY_MODES).safeParse(rawTrustedProxyMode);
+    if (!parsedProxyMode.success) {
+      issues.push(
+        `TRUSTED_PROXY_MODE must be one of ${TRUSTED_PROXY_MODES.join(", ")}.`,
+      );
+    } else {
+      trustedProxyMode = parsedProxyMode.data;
+    }
+  }
+
+  const rawTrustedProxyHops = normalizeOptional(env.TRUSTED_PROXY_HOPS);
+  let trustedProxyHops = trustedProxyMode === "none" ? 0 : 1;
+  if (trustedProxyMode === "none") {
+    if (rawTrustedProxyHops !== undefined && rawTrustedProxyHops !== "0") {
+      issues.push(
+        "TRUSTED_PROXY_HOPS requires TRUSTED_PROXY_MODE=reverse-proxy or vercel.",
+      );
+    }
+    trustedProxyHops = 0;
+  } else if (rawTrustedProxyHops !== undefined) {
+    if (!/^\d+$/.test(rawTrustedProxyHops)) {
+      issues.push("TRUSTED_PROXY_HOPS must be an integer between 1 and 10.");
+    } else {
+      const parsedHops = Number.parseInt(rawTrustedProxyHops, 10);
+      if (parsedHops < 1 || parsedHops > 10) {
+        issues.push("TRUSTED_PROXY_HOPS must be an integer between 1 and 10.");
+      } else {
+        trustedProxyHops = parsedHops;
+      }
+    }
+  }
+
+  const trustedProxy: TrustedProxyConfig = {
+    mode: trustedProxyMode,
+    hops: trustedProxyHops,
+  };
+
   const terminology = parseTerminology(
     normalizeOptional(env.NEXT_PUBLIC_TERMS),
     issues,
@@ -444,6 +499,7 @@ export function parseRuntimeConfig(
     photoStorageDir,
     emailProvider,
     paymentProvider,
+    trustedProxy,
     branding,
     terminology,
     betterAuthSecret,

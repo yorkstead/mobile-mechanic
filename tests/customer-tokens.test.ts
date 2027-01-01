@@ -178,5 +178,207 @@ describe("Customer access tokens (hashed, expiring, revocable, scoped)", () => {
       now,
     });
     assert.deepEqual(revRes, { revoked: true });
+
+    // Malformed UUID scopes fail closed without hitting DB
+    assert.deepEqual(
+      await verifyCustomerAccessToken(makeDb(validRow), {
+        plaintextToken: validPlain,
+        expectedPurpose: "estimate_approval",
+        expectedTenantId: "not-a-uuid",
+        now,
+      }),
+      { ok: false, reason: "scope_mismatch" },
+    );
+    assert.deepEqual(
+      await verifyCustomerAccessToken(makeDb(validRow), {
+        plaintextToken: validPlain,
+        expectedPurpose: "estimate_approval",
+        expectedResourceId: "not-a-uuid",
+        now,
+      }),
+      { ok: false, reason: "scope_mismatch" },
+    );
+  });
+
+  test("rechecks all predicates in atomic UPDATE WHERE and fails closed on read-to-update races", async () => {
+    const { PgDialect } = await import("drizzle-orm/pg-core");
+    const dialect = new PgDialect();
+    const tokenPlain = generateCustomerTokenPlaintext();
+    const baseNow = new Date("2027-01-01T12:00:00Z");
+
+    type TokenRow = {
+      id: string;
+      tenantId: string;
+      tokenHash: string;
+      purpose: "estimate_approval" | "invoice_payment" | "booking_status" | "receipt";
+      resourceType: "service_request" | "estimate" | "invoice";
+      resourceId: string;
+      expiresAt: Date;
+      revokedAt: Date | null;
+      revokedReason: string | null;
+      lastUsedAt: Date | null;
+      useCount: number;
+      createdAt: Date;
+    };
+
+    const makeBaseRow = (expiresAt: Date): TokenRow => ({
+      id: "44444444-4444-4444-8444-444444444404",
+      tenantId: TENANT_A,
+      tokenHash: hashCustomerToken(tokenPlain),
+      purpose: "estimate_approval",
+      resourceType: "estimate",
+      resourceId: RESOURCE_1,
+      expiresAt,
+      revokedAt: null,
+      revokedReason: null,
+      lastUsedAt: null,
+      useCount: 0,
+      createdAt: baseNow,
+    });
+
+    const createRacingDb = (
+      row: TokenRow,
+      onBeforeUpdate: (current: TokenRow) => Promise<void> | void,
+    ) => {
+      let selectCalls = 0;
+      let capturedSql = "";
+      let capturedParams: unknown[] = [];
+
+      const db = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => {
+                selectCalls += 1;
+                return [{ ...row }];
+              },
+            }),
+          }),
+        }),
+        update: () => ({
+          set: (patch: Record<string, unknown>) => ({
+            where: (clause: Parameters<typeof dialect.sqlToQuery>[0]) => ({
+              returning: async () => {
+                await onBeforeUpdate(row);
+                const compiled = dialect.sqlToQuery(clause);
+                capturedSql = compiled.sql;
+                capturedParams = compiled.params;
+
+                const checkNow =
+                  patch.lastUsedAt instanceof Date ? patch.lastUsedAt : new Date();
+                const checksClockTimestamp =
+                  compiled.sql.includes("clock_timestamp()");
+                const matches =
+                  row.revokedAt === null &&
+                  row.expiresAt.getTime() > checkNow.getTime() &&
+                  (!checksClockTimestamp || row.expiresAt.getTime() > Date.now()) &&
+                  row.tenantId === TENANT_A &&
+                  row.purpose === "estimate_approval" &&
+                  row.resourceType === "estimate" &&
+                  row.resourceId === RESOURCE_1;
+
+                if (!matches) {
+                  return [];
+                }
+                row.lastUsedAt = checkNow;
+                row.useCount += 1;
+                return [{ ...row }];
+              },
+            }),
+          }),
+        }),
+      } as unknown as AppDatabase;
+
+      return {
+        db,
+        getSelectCalls: () => selectCalls,
+        getUpdateQuery: () => ({ sql: capturedSql, params: capturedParams }),
+      };
+    };
+
+    // 1. Revocation race between SELECT and UPDATE
+    const revokedRow = makeBaseRow(new Date("2027-01-10T12:00:00Z"));
+    const revokedHarness = createRacingDb(revokedRow, (current) => {
+      current.revokedAt = new Date("2027-01-01T12:00:01Z");
+    });
+    const revResult = await verifyCustomerAccessToken(revokedHarness.db, {
+      plaintextToken: tokenPlain,
+      expectedPurpose: "estimate_approval",
+      expectedResourceType: "estimate",
+      expectedResourceId: RESOURCE_1,
+      expectedTenantId: TENANT_A,
+      now: baseNow,
+    });
+    assert.deepEqual(revResult, { ok: false, reason: "revoked" });
+    assert.equal(revokedRow.useCount, 0);
+    assert.equal(revokedHarness.getSelectCalls(), 2);
+
+    const updateQuery = revokedHarness.getUpdateQuery();
+    for (const column of [
+      '"customer_access_tokens"."id"',
+      '"customer_access_tokens"."token_hash"',
+      '"customer_access_tokens"."tenant_id"',
+      '"customer_access_tokens"."purpose"',
+      '"customer_access_tokens"."resource_type"',
+      '"customer_access_tokens"."resource_id"',
+      '"customer_access_tokens"."revoked_at" is null',
+      '"customer_access_tokens"."expires_at" >',
+    ]) {
+      assert.ok(
+        updateQuery.sql.includes(column),
+        `Expected UPDATE WHERE to include ${column}; got: ${updateQuery.sql}`,
+      );
+    }
+
+    // 2. Expiry race via concurrent DB mutation
+    const expiredRow = makeBaseRow(new Date("2027-01-10T12:00:00Z"));
+    const expiredHarness = createRacingDb(expiredRow, (current) => {
+      current.expiresAt = new Date("2027-01-01T11:59:59Z");
+    });
+    const expResult = await verifyCustomerAccessToken(expiredHarness.db, {
+      plaintextToken: tokenPlain,
+      expectedPurpose: "estimate_approval",
+      expectedResourceType: "estimate",
+      expectedResourceId: RESOURCE_1,
+      expectedTenantId: TENANT_A,
+      now: baseNow,
+    });
+    assert.deepEqual(expResult, { ok: false, reason: "expired" });
+    assert.equal(expiredRow.useCount, 0);
+
+    // 3. Wall-clock expiry race when `now` is omitted (also confirms clock_timestamp() SQL predicate)
+    const wallRow = makeBaseRow(new Date(Date.now() + 25));
+    const wallHarness = createRacingDb(wallRow, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 45));
+    });
+    const wallResult = await verifyCustomerAccessToken(wallHarness.db, {
+      plaintextToken: tokenPlain,
+      expectedPurpose: "estimate_approval",
+      expectedResourceType: "estimate",
+      expectedResourceId: RESOURCE_1,
+      expectedTenantId: TENANT_A,
+    });
+    assert.deepEqual(wallResult, { ok: false, reason: "expired" });
+    assert.equal(wallRow.useCount, 0);
+    assert.ok(
+      wallHarness.getUpdateQuery().sql.includes("clock_timestamp()"),
+      "Expected clock_timestamp() check when input.now is omitted",
+    );
+
+    // 4. Scope/tenant mutation race between SELECT and UPDATE
+    const scopeRow = makeBaseRow(new Date("2027-01-10T12:00:00Z"));
+    const scopeHarness = createRacingDb(scopeRow, (current) => {
+      current.purpose = "receipt";
+    });
+    const scopeResult = await verifyCustomerAccessToken(scopeHarness.db, {
+      plaintextToken: tokenPlain,
+      expectedPurpose: "estimate_approval",
+      expectedResourceType: "estimate",
+      expectedResourceId: RESOURCE_1,
+      expectedTenantId: TENANT_A,
+      now: baseNow,
+    });
+    assert.deepEqual(scopeResult, { ok: false, reason: "scope_mismatch" });
+    assert.equal(scopeRow.useCount, 0);
   });
 });

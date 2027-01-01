@@ -243,4 +243,45 @@ describe("Runtime configuration (four-mode isolation)", () => {
       },
     );
   });
+
+  test("validates trustedProxy defaults and rejects invalid TRUSTED_PROXY_MODE or TRUSTED_PROXY_HOPS", () => {
+    const localDefault = parseRuntimeConfig({ APP_MODE: "self-hosted" });
+    assert.deepEqual(localDefault.trustedProxy, { mode: "none", hops: 0 });
+
+    const vercelDefault = parseRuntimeConfig({
+      APP_MODE: "public-demo",
+      VERCEL: "1",
+    });
+    assert.deepEqual(vercelDefault.trustedProxy, { mode: "vercel", hops: 1 });
+
+    const reverseProxy = parseRuntimeConfig({
+      APP_MODE: "self-hosted",
+      TRUSTED_PROXY_MODE: "reverse-proxy",
+      TRUSTED_PROXY_HOPS: "2",
+    });
+    assert.deepEqual(reverseProxy.trustedProxy, {
+      mode: "reverse-proxy",
+      hops: 2,
+    });
+
+    const explicitNoneOverVercel = parseRuntimeConfig({
+      APP_MODE: "production",
+      VERCEL: "1",
+      TRUSTED_PROXY_MODE: "none",
+    });
+    assert.deepEqual(explicitNoneOverVercel.trustedProxy, {
+      mode: "none",
+      hops: 0,
+    });
+
+    for (const badEnv of [
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "cloudflare" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "none", TRUSTED_PROXY_HOPS: "1" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "0" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "11" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "abc" },
+    ]) {
+      assert.throws(() => parseRuntimeConfig(badEnv), RuntimeConfigError);
+    }
+  });
 });
