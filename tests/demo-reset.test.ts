@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { getTableName } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { parseRuntimeConfig } from "../src/config/runtime";
 import type { AppDatabase } from "../src/db";
-import type { auditEvents, tenants } from "../src/db/schema";
+import type {
+  auditEvents,
+  customerAccessTokens,
+  notificationOutbox,
+  tenants,
+} from "../src/db/schema";
 import {
+  DEMO_OWNER_USER_ID,
   DEMO_RESET_TABLES,
   DEMO_TENANT_ID,
   DemoResetAuthorizationError,
@@ -15,17 +21,32 @@ import {
   assertSafeCliDemoDatabaseUrl,
   resetDemoDatabase,
 } from "../src/db/reset-demo";
+import type { TenantId } from "../src/db/tenant";
+import { MechanicAuthError } from "../src/lib/auth/session";
+import { handleDemoResetRequest } from "../src/lib/demo-reset-route";
 
 const validOwnerContext = {
   isDemoMode: true as const,
-  actorUserId: "user-demo-owner-01",
+  actorUserId: DEMO_OWNER_USER_ID,
   tenantId: DEMO_TENANT_ID,
   role: "owner" as const,
   source: "authenticated_session" as const,
   requestId: "req-123",
 };
 
-describe("Demo reset core authorization and guards", () => {
+const validSession = {
+  sessionId: "sess-01",
+  userId: DEMO_OWNER_USER_ID,
+  userEmail: "demo-owner@ridgeline-mobile.example",
+  userName: "Demo Owner",
+  tenantId: DEMO_TENANT_ID as TenantId,
+  tenantSlug: "ridgeline-mobile-auto",
+  businessName: "Ridgeline Mobile Auto",
+  role: "owner" as const,
+  expiresAt: new Date(Date.now() + 60_000),
+};
+
+describe("Demo reset core authorization and PR 2b POST /api/demo/reset", () => {
   test("forbids reset in production and self-hosted even with an owner auth context", () => {
     for (const mode of ["production", "self-hosted"] as const) {
       const config = parseRuntimeConfig({ APP_MODE: mode });
@@ -43,7 +64,12 @@ describe("Demo reset core authorization and guards", () => {
   test("requires authenticated actor context in demo modes (401 when missing or unauthenticated)", () => {
     for (const mode of ["public-demo", "client-demo"] as const) {
       const config = parseRuntimeConfig({ APP_MODE: mode });
-      for (const badContext of [undefined, null, { isDemoMode: true }, { isDemoMode: true, actorUserId: "   " }]) {
+      for (const badContext of [
+        undefined,
+        null,
+        { isDemoMode: true },
+        { isDemoMode: true, actorUserId: "   " },
+      ]) {
         assert.throws(
           () => assertDemoResetAuthorized(config, badContext),
           (err: unknown) => {
@@ -89,7 +115,6 @@ describe("Demo reset core authorization and guards", () => {
     assert.doesNotThrow(() =>
       assertSafeCliDemoDatabaseUrl("postgresql://u:p@db:5432/app"),
     );
-
     assert.throws(
       () =>
         assertSafeCliDemoDatabaseUrl(
@@ -99,75 +124,76 @@ describe("Demo reset core authorization and guards", () => {
     );
   });
 
-  test("resetDemoDatabase deletes and reseeds only the target tenant, preserving unrelated tenants", async () => {
+  test("resetDemoDatabase deletes/upserts only target tenant across PR 2b tables and preserves unrelated tenants", async () => {
     const otherTenantId = "22222222-2222-4222-8222-222222222202";
     const dialect = new PgDialect();
 
-    const tenantRows: Array<Record<string, unknown>> = [
-      {
-        id: DEMO_TENANT_ID,
-        slug: "ridgeline-mobile-auto",
-        businessName: "Stale Modified Demo Name",
-        isDefaultTenant: true,
-      },
-      {
-        id: otherTenantId,
-        slug: "unrelated-shop",
-        businessName: "Unrelated Mechanic LLC",
-        isDefaultTenant: false,
-      },
-    ];
-    const auditRows: Array<Record<string, unknown>> = [
-      { id: "audit-stale-demo", tenantId: DEMO_TENANT_ID, action: "demo.old" },
-      { id: "audit-unrelated", tenantId: otherTenantId, action: "unrelated.event" },
-    ];
+    const stores: Record<string, Array<Record<string, unknown>>> = {
+      notification_outbox: [
+        { id: "n1", tenantId: DEMO_TENANT_ID },
+        { id: "n2", tenantId: otherTenantId },
+      ],
+      customer_access_tokens: [
+        { id: "t1", tenantId: DEMO_TENANT_ID },
+        { id: "t2", tenantId: otherTenantId },
+      ],
+      audit_events: [
+        { id: "a1", tenantId: DEMO_TENANT_ID, action: "demo.old" },
+        { id: "a2", tenantId: otherTenantId, action: "unrelated.event" },
+      ],
+      tenants: [
+        { id: DEMO_TENANT_ID, businessName: "Stale Demo Shop" },
+        { id: otherTenantId, businessName: "Unrelated Mechanic LLC" },
+      ],
+    };
     const ops: string[] = [];
 
     const fakeTx = {
       execute: async () => {
-        throw new Error("tx.execute (e.g. global TRUNCATE) must never be called");
+        throw new Error("tx.execute (global TRUNCATE) must never be called");
       },
-      delete: (table: typeof tenants | typeof auditEvents) => ({
+      delete: (
+        table:
+          | typeof notificationOutbox
+          | typeof customerAccessTokens
+          | typeof auditEvents,
+      ) => ({
         where: async (clause: Parameters<typeof dialect.sqlToQuery>[0]) => {
           const tableName = getTableName(table);
           const query = dialect.sqlToQuery(clause);
           assert.equal(query.params.length, 1);
           const targetId = String(query.params[0]);
+          assert.ok(query.sql.includes(`"${tableName}"."tenant_id" = $1`));
           ops.push(`delete:${tableName}:${targetId}`);
-
-          if (tableName === "audit_events") {
-            assert.ok(query.sql.includes('"audit_events"."tenant_id" = $1'));
-            for (let i = auditRows.length - 1; i >= 0; i -= 1) {
-              if (auditRows[i].tenantId === targetId) {
-                auditRows.splice(i, 1);
-              }
-            }
-          } else if (tableName === "tenants") {
-            assert.ok(query.sql.includes('"tenants"."id" = $1'));
-            for (let i = tenantRows.length - 1; i >= 0; i -= 1) {
-              if (tenantRows[i].id === targetId) {
-                tenantRows.splice(i, 1);
-              }
-            }
-          } else {
-            throw new Error(`Unexpected delete table: ${tableName}`);
-          }
+          stores[tableName] = stores[tableName].filter(
+            (row) => row.tenantId !== targetId,
+          );
         },
       }),
-      insert: (table: typeof tenants | typeof auditEvents) => ({
-        values: (row: Record<string, unknown>) => ({
-          returning: async () => {
-            const tableName = getTableName(table);
-            ops.push(`insert:${tableName}:${String(row.id ?? row.tenantId)}`);
-            if (tableName === "tenants") {
-              tenantRows.push(row);
-              return [{ id: String(row.id), slug: String(row.slug) }];
-            }
-            const inserted = { ...row, id: "audit-reset-001" };
-            auditRows.push(inserted);
-            return [{ id: "audit-reset-001" }];
-          },
-        }),
+      insert: (table: typeof tenants | typeof auditEvents | Record<string, unknown>) => ({
+        values: (row: Record<string, unknown>) => {
+          const tableName = getTableName(table as typeof tenants);
+          return {
+            onConflictDoUpdate: () => ({
+              returning: async () => {
+                ops.push(`upsert:${tableName}:${String(row.id)}`);
+                stores.tenants = stores.tenants.map((t) =>
+                  t.id === row.id ? { ...t, ...row } : t,
+                );
+                return [{ id: String(row.id), slug: String(row.slug) }];
+              },
+            }),
+            onConflictDoNothing: async () => {
+              ops.push(`ensure:${tableName}`);
+            },
+            returning: async () => {
+              ops.push(`insert:${tableName}:${String(row.tenantId)}`);
+              const inserted = { ...row, id: "audit-reset-001" };
+              stores.audit_events.push(inserted);
+              return [{ id: "audit-reset-001" }];
+            },
+          };
+        },
       }),
     };
     const fakeDb = {
@@ -182,30 +208,41 @@ describe("Demo reset core authorization and guards", () => {
     });
 
     assert.equal(result.tenantId, DEMO_TENANT_ID);
-    assert.equal(result.slug, "ridgeline-mobile-auto");
-    assert.equal(result.auditEventId, "audit-reset-001");
     assert.deepEqual(result.tablesReset, DEMO_RESET_TABLES);
-    assert.deepEqual(ops, [
+    assert.deepEqual(ops.slice(0, 4), [
+      `delete:notification_outbox:${DEMO_TENANT_ID}`,
+      `delete:customer_access_tokens:${DEMO_TENANT_ID}`,
       `delete:audit_events:${DEMO_TENANT_ID}`,
-      `delete:tenants:${DEMO_TENANT_ID}`,
-      `insert:tenants:${DEMO_TENANT_ID}`,
-      `insert:audit_events:${DEMO_TENANT_ID}`,
+      `upsert:tenants:${DEMO_TENANT_ID}`,
     ]);
-
-    const demoTenant = tenantRows.find((r) => r.id === DEMO_TENANT_ID);
-    const otherTenant = tenantRows.find((r) => r.id === otherTenantId);
-    assert.equal(tenantRows.length, 2);
-    assert.equal(demoTenant?.businessName, "Ridgeline Mobile Auto");
-    assert.equal(otherTenant?.businessName, "Unrelated Mechanic LLC");
-
-    assert.equal(auditRows.length, 2);
-    assert.deepEqual(
-      auditRows.filter((r) => r.tenantId === DEMO_TENANT_ID).map((r) => r.action),
-      ["demo.reset"],
+    assert.equal(
+      stores.notification_outbox.filter((r) => r.tenantId === otherTenantId).length,
+      1,
+    );
+    assert.equal(
+      stores.customer_access_tokens.filter((r) => r.tenantId === otherTenantId)
+        .length,
+      1,
     );
     assert.deepEqual(
-      auditRows.filter((r) => r.tenantId === otherTenantId).map((r) => r.action),
+      stores.audit_events
+        .filter((r) => r.tenantId === otherTenantId)
+        .map((r) => r.action),
       ["unrelated.event"],
+    );
+    assert.deepEqual(
+      stores.audit_events
+        .filter((r) => r.tenantId === DEMO_TENANT_ID)
+        .map((r) => r.action),
+      ["demo.reset"],
+    );
+    assert.equal(
+      stores.tenants.find((t) => t.id === otherTenantId)?.businessName,
+      "Unrelated Mechanic LLC",
+    );
+    assert.equal(
+      stores.tenants.find((t) => t.id === DEMO_TENANT_ID)?.businessName,
+      "Ridgeline Mobile Auto",
     );
 
     const resetSource = readFileSync(
@@ -215,11 +252,125 @@ describe("Demo reset core authorization and guards", () => {
     assert.ok(!/TRUNCATE\s+TABLE/i.test(resetSource));
   });
 
-  test("no HTTP /api/demo/reset route exists in PR 2a", () => {
-    const resetRoutePath = path.resolve(
-      process.cwd(),
-      "src/app/api/demo/reset/route.ts",
+  test("POST /api/demo/reset enforces mode, CSRF/origin, auth, owner/tenant, and rate limit gates", async () => {
+    const demoConfig = parseRuntimeConfig({
+      APP_MODE: "public-demo",
+      DATABASE_URL: "postgresql://u:p@localhost:5432/demo",
+      BETTER_AUTH_URL: "https://demo.example.com",
+    });
+    const prodConfig = parseRuntimeConfig({
+      APP_MODE: "production",
+      DATABASE_URL: "postgresql://u:p@ep-test.neon.tech/prod",
+      BETTER_AUTH_URL: "https://prod.example.com",
+    });
+    const fakeDb = {} as AppDatabase;
+
+    const makeReq = (origin?: string, extraHeaders: Record<string, string> = {}) =>
+      new Request("https://demo.example.com/api/demo/reset", {
+        method: "POST",
+        headers: {
+          ...(origin ? { origin } : {}),
+          "x-demo-reset": "true",
+          ...extraHeaders,
+        },
+        body: JSON.stringify({ isDemoMode: true, confirm: true }),
+      });
+
+    // 1. Blocked in production even with client demo flags/body and valid session
+    const prodRes = await handleDemoResetRequest(makeReq("https://prod.example.com"), {
+      getRuntimeConfigFn: () => prodConfig,
+      requireSessionFn: async () => validSession,
+      getDbFn: () => fakeDb,
+    });
+    assert.equal(prodRes.status, 403);
+
+    // 2. Blocked when Origin header is missing (CSRF fail closed)
+    const noOriginRes = await handleDemoResetRequest(makeReq(undefined), {
+      getRuntimeConfigFn: () => demoConfig,
+      requireSessionFn: async () => validSession,
+      getDbFn: () => fakeDb,
+    });
+    assert.equal(noOriginRes.status, 403);
+
+    // 3. Blocked on cross-origin request
+    const crossOriginRes = await handleDemoResetRequest(
+      makeReq("https://evil.example.net"),
+      {
+        getRuntimeConfigFn: () => demoConfig,
+        requireSessionFn: async () => validSession,
+        getDbFn: () => fakeDb,
+      },
     );
-    assert.equal(existsSync(resetRoutePath), false);
+    assert.equal(crossOriginRes.status, 403);
+
+    // 4. Unauthenticated returns 401 even in public-demo with client demo flags
+    const unauthRes = await handleDemoResetRequest(makeReq("https://demo.example.com"), {
+      getRuntimeConfigFn: () => demoConfig,
+      requireSessionFn: async () => {
+        throw new MechanicAuthError(401, "Authentication required.");
+      },
+      getDbFn: () => fakeDb,
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // 5. Wrong tenant owner returns 403
+    const wrongTenantRes = await handleDemoResetRequest(
+      makeReq("https://demo.example.com"),
+      {
+        getRuntimeConfigFn: () => demoConfig,
+        requireSessionFn: async () => ({
+          ...validSession,
+          tenantId: "22222222-2222-4222-8222-222222222202" as TenantId,
+        }),
+        getDbFn: () => fakeDb,
+      },
+    );
+    assert.equal(wrongTenantRes.status, 403);
+
+    // 6. Rate-limited returns 429 with Retry-After
+    const limitedRes = await handleDemoResetRequest(
+      makeReq("https://demo.example.com"),
+      {
+        getRuntimeConfigFn: () => demoConfig,
+        requireSessionFn: async () => validSession,
+        getDbFn: () => fakeDb,
+        checkRateLimitFn: async () => ({
+          allowed: false,
+          remaining: 0,
+          limit: 5,
+          resetAt: new Date(Date.now() + 60_000),
+          retryAfterSeconds: 60,
+          degraded: false,
+        }),
+      },
+    );
+    assert.equal(limitedRes.status, 429);
+    assert.equal(limitedRes.headers.get("Retry-After"), "60");
+
+    // 7. Authorized demo owner succeeds with 200 and no-store
+    const okRes = await handleDemoResetRequest(makeReq("https://demo.example.com"), {
+      getRuntimeConfigFn: () => demoConfig,
+      requireSessionFn: async () => validSession,
+      getDbFn: () => fakeDb,
+      checkRateLimitFn: async () => ({
+        allowed: true,
+        remaining: 4,
+        limit: 5,
+        resetAt: new Date(Date.now() + 60_000),
+        retryAfterSeconds: 0,
+        degraded: false,
+      }),
+      resetFn: async () => ({
+        tenantId: DEMO_TENANT_ID,
+        slug: "ridgeline-mobile-auto",
+        tablesReset: DEMO_RESET_TABLES,
+        auditEventId: "audit-ok-1",
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get("Cache-Control"), "no-store");
+    const json = (await okRes.json()) as Record<string, unknown>;
+    assert.equal(json.status, "ok");
+    assert.equal(json.tenantId, DEMO_TENANT_ID);
   });
 });

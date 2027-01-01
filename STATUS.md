@@ -1,21 +1,21 @@
-# Active Milestone: Phase B1 — PR 2a: Core Runtime, Foundation Schema & CI (YS-MM-001)
+# Active Milestone: Phase B2 — PR 2b: Authentication & Security Foundation (YS-MM-001)
 
-- **Branch:** `feat/pr-2a-foundation` (base `main` @ `440bcfdfe22be5e366c8d5c831f6987ddf36a47d`)
+- **Branch:** `feat/pr-2b-auth-security` (base `main` @ `e3aac794b8167b0d31dd550b05b55adfffa4350d`)
 - **Spec:** [`spec.md`](spec.md)
-- **Current Blocker:** Awaiting owner (Brandon York) review & merge approval of PR 2a and separate explicit authorization before starting **PR 2b**.
-- **Next Step:** Owner reviews and merges PR 2a, confirms separate operational actions (repo visibility → `private` before any pilot data/credentials), and separately approves **PR 2b** (Better Auth, tenant scoping, authenticated `POST /api/demo/reset`, tokens, storage/email abstractions, security tests).
+- **Current Blocker:** Awaiting owner (Brandon York) review & merge approval of PR 2b and separate explicit authorization before starting **PR 3**.
+- **Next Step:** Owner reviews and merges PR 2b, completes separate operational actions (repo visibility → `private` before any pilot data/credentials), and separately approves **PR 3** (Business Settings, slot engine + `.ics`, customer booking, scheduling/`Today`, concurrency tests).
 
 ---
 
-## Planned Implementation Boundaries (PRs 2b–6 Not Yet Authorized)
+## Planned Implementation Boundaries (PRs 3–6 Not Yet Authorized)
 
-Each boundary below is an independent, reviewable PR. **PRs 2b–6 are planning boundaries only — none are authorized for implementation.** Every boundary requires its predecessor merged and explicit owner approval where noted.
+Each boundary below is an independent, reviewable PR. **PRs 3–6 are planning boundaries only — none are authorized for implementation.** Every boundary requires its predecessor merged and explicit owner approval where noted.
 
 | PR | Scope | New Schema Tables | Authorization / Gating Status |
 | --- | --- | --- | --- |
 | **PR 1** | Canonical specification (`spec.md`) and implementation plan (`STATUS.md`) | None | **Merged** (`main@440bcfdfe22be5e366c8d5c831f6987ddf36a47d`) |
-| **PR 2a** | Core runtime config, dual-driver DB, foundation schema, auth-context-gated `reset-demo.ts` core, `/api/health`, CI | `tenants`, `audit_events` (2 tables) | **Implemented in PR 2a** — awaiting owner review & merge |
-| **PR 2b** | Better Auth PostgreSQL sessions, `/login` + owner bootstrap CLI, `requireMechanicSession()` & `tenant_id` scoping helpers, authenticated/authorized `POST /api/demo/reset`, customer tokens, rate limiter, private storage & email abstractions, security tests | `users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`, `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox` (8 tables) | **Not authorized** — requires **PR 2a merged** + **separate explicit owner approval** |
+| **PR 2a** | Core runtime config, dual-driver DB, foundation schema, auth-context-gated `reset-demo.ts` core, `/api/health`, CI | `tenants`, `audit_events` (2 tables) | **Merged** (`main@e3aac794b8167b0d31dd550b05b55adfffa4350d`) |
+| **PR 2b** | Better Auth PostgreSQL sessions, `/login` + owner bootstrap CLI, `requireMechanicSession()` & `tenant_id` scoping helpers, authenticated/authorized `POST /api/demo/reset`, customer tokens, rate limiter, private storage & email abstractions, security tests | `users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`, `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox` (8 tables) | **Implemented in PR 2b** — awaiting owner review & merge |
 | **PR 3** | Business Settings, slot engine + `.ics`, customer booking flow & abuse protection, mechanic scheduling & `Today` agenda, appointment concurrency test suite | `service_offerings`, `availability_rules`, `availability_blocks`, `customers`, `vehicles`, `service_requests`, `appointments` (+ `btree_gist` exclusion constraint), `attachments` (8 tables) | **Not authorized** — requires **PR 2b merged** + owner approval |
 | **PR 4** | Jobs workspace, customers & multi-vehicle history, diagnostics, versioned estimates & exact-version approvals | `jobs`, `job_notes`, `estimates`, `estimate_lines`, `approval_events` (5 tables) + additive nullable `job_id` FKs on `appointments`, `attachments` | **Not authorized** — requires **PR 3 merged** + owner approval |
 | **PR 5** | Work documentation, private photos proxy, invoicing, Stripe Hosted Checkout + webhooks, manual payment audit, job economics (`Money`) | `time_entries`, `job_expenses`, `invoices`, `invoice_lines`, `payments`, `payment_events` (6 tables) | **Not authorized** — requires **PR 4 merged** + owner approval |
@@ -23,12 +23,12 @@ Each boundary below is an independent, reviewable PR. **PRs 2b–6 are planning 
 
 ---
 
-## Separate Owner-Approved Operational Actions (Outside PR 2a)
+## Separate Owner-Approved Operational Actions (Outside PR 2b)
 
-- [ ] **GitHub Repository Visibility:** Change `yorkstead/mobile-mechanic` from `public` (`isPrivate: false`) to **`private`** before introducing any pilot data, credentials, or production integrations. *(Do NOT change during PR 2a.)*
-- [x] **PR 2a Guardrail-Protected Files (`AGENTS.md` §Mandatory Guardrails):** Authorized in Phase B1 (`package.json`, `next.config.ts`, `drizzle.config.ts`, `.env.example`, `.gitignore`, Bun `1.4.5` lockfile alignment).
+- [ ] **GitHub Repository Visibility:** Change `yorkstead/mobile-mechanic` from `public` (`isPrivate: false`) to **`private`** before introducing any pilot data, credentials, or production integrations. *(Do NOT change during PR 2b.)*
+- [x] **PR 2a Guardrail-Protected Files (`AGENTS.md` §Mandatory Guardrails):** Completed & merged in PR 2a (`e3aac794b8167b0d31dd550b05b55adfffa4350d`).
 - [x] **Bun Toolchain Alignment:** Aligned to `bun@1.4.5` matching `package.json` `"packageManager": "bun@1.4.5"`.
-- [ ] **Cloud Environment Provisioning (when ready):** Link dedicated Neon Postgres instance(s), private Blob storage, Resend credentials, and mechanic-owned Stripe credentials per deployment. Configure `mobile-mechanic.yorkstead.com` Vercel env vars strictly for `public-demo` only when authorized.
+- [ ] **Cloud Environment Provisioning (when ready):** Link dedicated Neon Postgres instance(s), private Blob storage, Resend credentials, and mechanic-owned Stripe credentials per deployment. Configure `mobile-mechanic.yorkstead.com` Vercel env vars strictly for `public-demo` only when authorized (including explicit `APP_MODE` and `BETTER_AUTH_SECRET`).
 
 ---
 
@@ -47,7 +47,7 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
   - *Depends on:* Task 1.2
   - *Acceptance Criteria:* Only `spec.md` and `STATUS.md` modified on `spec/ys-mm-001`; documentation consistency checks pass; PR #1 merged at `440bcfdfe22be5e366c8d5c831f6987ddf36a47d`.
 
-### PR 2a — Phase B1: Core Runtime, Foundation Schema & CI *(Authorized — Ready for Review)*
+### PR 2a — Phase B1: Core Runtime, Foundation Schema & CI *(Merged)*
 - [x] **Task 2a.1:** Apply owner-approved updates to `package.json`, `next.config.ts` (`output: "standalone"`), `drizzle.config.ts`, `.env.example`, and `.gitignore` (`!.env.example`), align Bun `1.4.5` lockfile, and add `.github/workflows/ci.yml` (`typecheck`, `lint`, `test`, `db:check`, `build`).
   - *Depends on:* PR #1 merged + separate explicit owner approval for guardrail-protected files & `bun add`
   - *Mode Check:* Verify scripts/env template cover all 4 `APP_MODE` values with zero committed secrets.
@@ -65,19 +65,19 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
   - *Mode Check:* Rejects invocation immediately if `isDemoMode !== true`, `role !== "owner"`, or context fields are missing; `APP_MODE` or any flag alone cannot trigger reset.
   - *Acceptance Criteria:* Tenant-scoped transactional delete & reseed (preserving unrelated tenants; zero global `TRUNCATE`) covers PR 2a tables (`tenants`, `audit_events`) with fictional zero-PII data; unit tests and disposable Postgres check prove an unrelated tenant and its audit rows survive reset.
 
-### PR 2b — Phase B2: Better Auth, Tenant Defense-in-Depth, Secure Reset & Abstractions *(Not Authorized — Requires PR 2a Merged + Separate Owner Approval)*
-- [ ] **Task 2b.1:** Add Better Auth tables + `tenant_memberships` migration (**5 tables:** `users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`), integrate Better Auth PostgreSQL-backed sessions, `/login` (one-click demo mechanic sign-in via real session flow in demo modes only), owner bootstrap CLI (public signup disabled), and `requireMechanicSession()` / `tenant_id`-scoped repo helpers. Update `src/db/reset-demo.ts` parity.
+### PR 2b — Phase B2: Better Auth, Tenant Defense-in-Depth, Secure Reset & Abstractions *(Authorized — Ready for Review)*
+- [x] **Task 2b.1:** Add Better Auth tables + `tenant_memberships` migration (**5 of 8 PR 2b tables** in `drizzle/0001_aberrant_jigsaw.sql`: `users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`), integrate Better Auth PostgreSQL-backed sessions (`cookieCache: false`, `disableSignUp: true`), `/api/auth/[...all]` (hard-blocking `/sign-up` + DB rate-limited `/sign-in/email`), demo-only `/api/auth/demo-signin`, `src/proxy.ts`, `/login`, `/app`, owner bootstrap CLI (`scripts/bootstrap-owner.ts` refusing `--password` flag and default creds), and `requireMechanicSession()` / `createTenantScopedDb()`.
   - *Depends on:* PR 2a merged + separate explicit owner approval
-  - *Mode Check:* HTTP-only secure cookies; demo sign-in disabled in `production` / `self-hosted`; no shared SaaS admin plane or cross-tenant super-admin routes.
-  - *Acceptance Criteria:* Unauthenticated access redirects/returns `401`; cross-tenant resource lookup tests return `404`/denied; `reset-demo.ts` seeds demo owner user + membership cleanly.
-- [ ] **Task 2b.2:** Wire authenticated/authorized `POST /api/demo/reset` (and Demo Reset Server Action) enforcing ALL four server-side gates (`isDemoMode === true`, verified Better Auth session via `requireMechanicSession()`, `tenant_memberships.role === "owner"` on target demo tenant, CSRF/origin + rate limit + `audit_events`).
+  - *Mode Check:* HTTP-only cookies (`Secure` in HTTPS/prod); demo sign-in disabled in `production` / `self-hosted`; no shared SaaS admin plane or cross-tenant super-admin routes.
+  - *Acceptance Criteria:* Unauthenticated access redirects/returns `401`; expired/revoked sessions fail immediately (`401`); multi-tenant membership & cross-tenant lookup tests deny (`403`).
+- [x] **Task 2b.2:** Wire authenticated/authorized `POST /api/demo/reset` (`src/lib/demo-reset-route.ts`) enforcing ALL server-side gates (`isDemoMode === true`, CSRF/same-origin, verified Better Auth session via `requireMechanicSession()`, `role === "owner"` on `DEMO_TENANT_ID`, bounded DB rate limit, `audit_events`) and update `src/db/reset-demo.ts` parity for PR 2b tables (`notification_outbox`, `customer_access_tokens`, `audit_events`, upsert-reset `tenants`, ensuring demo owner membership without static password).
   - *Depends on:* Task 2b.1
-  - *Mode Check:* `APP_MODE` or any client-supplied/explicit demo flag, header, query param, or body toggle alone MUST NEVER grant reset permission.
-  - *Acceptance Criteria:* Automated tests prove HTTP `401` when unauthenticated (even in `public-demo`), HTTP `403` when non-owner or wrong tenant, HTTP `403` in `production` / `self-hosted`, and denial when only a demo flag/header/body param is supplied.
-- [ ] **Task 2b.3:** Add security/infrastructure tables migration (**3 tables:** `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox`), implement SHA-256 purpose-specific token service, append-only `audit_events` helper, bounded Postgres rate limiter, `StorageProvider` (`vercel_blob` private + `local_fs` traversal-safe), and `EmailProvider` (`resend` + `smtp` + `demo_outbox`). Update `src/db/reset-demo.ts` parity.
+  - *Mode Check:* `APP_MODE` or any client-supplied/explicit demo flag, header, query param, or body toggle alone NEVER grants reset permission.
+  - *Acceptance Criteria:* Automated tests prove `401` unauthenticated (even in `public-demo`), `403` missing/cross-origin Origin, `403` non-owner or wrong tenant, `403` in `production` / `self-hosted`, `429` rate limited, and unrelated tenant survival in disposable Postgres.
+- [x] **Task 2b.3:** Add security/infrastructure tables (**3 of 8 PR 2b tables** in `drizzle/0001_aberrant_jigsaw.sql`: `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox`), implement SHA-256 purpose-specific token service, append-only `audit_events` helper with recursive redaction, bounded Postgres rate limiter (fail-closed default + bounded expiry pruning), `StorageProvider` (`vercel_blob` `access: "private"` + `local_fs` traversal/symlink-safe + magic-byte validation), and `EmailProvider` (`resend` + `smtp` + `demo_outbox` with token URL redaction).
   - *Depends on:* Task 2b.1
-  - *Mode Check:* `demo_outbox` makes zero network calls in demo modes; storage never exposes public object URLs.
-  - *Acceptance Criteria:* Unit tests cover token forgery/expiry/revocation/wrong-purpose denial, path-traversal rejection, magic-byte MIME validation, rate-limit window bounds, and zero raw token logging.
+  - *Mode Check:* `demo_outbox` makes zero network calls in demo modes; live Resend keys (`re_`) rejected in demo modes; storage never exposes public object URLs.
+  - *Acceptance Criteria:* Unit & live disposable Postgres tests cover token forgery/expiry/revocation/wrong-purpose/zero-plaintext, path-traversal/symlink rejection, magic-byte validation, rate-limit window bounds/pruning/fail-closed, and email redaction/idempotency.
 
 ### PR 3 — Phase C: Customer Booking & Mechanic Scheduling *(Not Authorized — Requires PR 2b Merged + Owner Approval)*
 - [ ] **Task 3.1:** Add booking/scheduling schema migration (**8 tables:** `service_offerings`, `availability_rules`, `availability_blocks`, `customers`, `vehicles`, `service_requests`, `appointments` with `occupied_end_at`, immutable generated `occupied_range`, and `btree_gist` exclusion constraint `WHERE (status IN ('confirmed', 'in_progress'))`, plus `attachments` initially linked to `service_requests`). Update `src/db/reset-demo.ts` parity. Build Business **Settings** (`/app/settings`).
@@ -147,26 +147,17 @@ Execute **one unchecked task at a time** on a short-lived feature branch once th
 
 ## Handoff Notes (For Next Agent)
 
-### PR 2a Implemented Foundation (`feat/pr-2a-foundation`, base `main@440bcfdfe22be5e366c8d5c831f6987ddf36a47d`)
-- **Added/Updated Foundation:** `package.json` (`mobile-mechanic-os`, `bun@1.4.5`, scripts incl. `typecheck`/`test`/`db:*`/`validate`), `bun.lock` (aligned with Bun `1.4.5`), `next.config.ts` (`output: "standalone"`, `serverExternalPackages: ["pg"]`), `drizzle.config.ts`, `.env.example` (zero secrets), `.gitignore` (`!.env.example`), `src/app/layout.tsx` (variable Geist fonts fixing Turbopack HTTP 400), `src/config/runtime.ts` (explicit valid `APP_MODE` required; zero implicit fallback), `src/db/tenant.ts`, `src/db/schema.ts` (**2 tables only:** `tenants`, `audit_events`), `drizzle/0000_woozy_la_nuit.sql` (+ `meta/`), `src/db/index.ts`, `src/db/reset-demo.ts` (typed owner auth context, tenant-scoped transactional delete/reseed, NO global `TRUNCATE`, NO HTTP route), `src/lib/health.ts`, `src/app/api/health/route.ts`, `.github/workflows/ci.yml`, and 4 test files.
-- **Verified Exact-Head Checks:** `bun 1.4.5`, `bun install --frozen-lockfile`, `next typegen && tsc --noEmit`, `eslint`, `bun test`, `drizzle-kit check` & idempotent `drizzle-kit generate`, `next build` (`.next/standalone/server.js` verified), standalone smoke test (`503` without `APP_MODE` even with DB URL, `200` with explicit `APP_MODE=public-demo` and disposable local `postgres:16-alpine`), and disposable local Postgres multi-tenant survival test proving unrelated tenant + audit event survive `resetDemoDatabase()`. Container destroyed immediately after test.
-- **Not Executed:** Full `docker build` image run (only Next standalone server artifact tested directly under Bun `1.4.5`), and live Neon serverless WebSocket connectivity test against a real Neon database (no hosted DB provisioned/authorized in PR 2a).
+### PR 2b Implemented Foundation (`feat/pr-2b-auth-security`, base `main@e3aac794b8167b0d31dd550b05b55adfffa4350d`)
+- **Schema & Migration:** Forward-only `drizzle/0001_aberrant_jigsaw.sql` adds strictly the 8 PR 2b tables (`users`, `sessions`, `accounts`, `verifications`, `tenant_memberships`, `customer_access_tokens`, `rate_limit_buckets`, `notification_outbox`) + 5 enums; `drizzle/0000_woozy_la_nuit.sql` untouched; **10 tables total**. Remaining 19 tables and `btree_gist` deferred to PRs 3–5.
+- **Auth & Tenant Isolation:** Better Auth `1.7.32` with live PostgreSQL sessions (`cookieCache: false`, `disableSignUp: true`, HTTP-only cookies, `Secure` in HTTPS/prod); `/api/auth/[...all]` hard-blocks `/sign-up` (`403`) and DB rate-limits `/sign-in/email`; `/api/auth/demo-signin` is demo-mode only and fails closed (`403`) if demo owner membership is uninitialized (never triggers reset); CLI `scripts/bootstrap-owner.ts` requires env/stdin password and refuses `--password` flag; `requireMechanicSession()` fails closed (`401`/`403`) and rejects ambiguous multi-tenant memberships.
+- **Authenticated Demo Reset:** `POST /api/demo/reset` enforces all 5 gates (server `isDemoMode`, CSRF/same-origin, live owner session on `DEMO_TENANT_ID`, bounded DB rate limit, tenant-scoped transactional reset + audit log). `src/db/reset-demo.ts` uses upsert-reset on `tenants` so `ON DELETE RESTRICT` FKs (`tenant_memberships`) and unrelated tenants remain intact.
+- **Abstractions:** `customer-tokens.ts` (32-byte CSPRNG, SHA-256 hash only, `timingSafeEqual`, expiring, revocable, scoped), `rate-limit.ts` (SHA-256 key, atomic PG upsert, bounded `ctid` expiry cleanup, fail-closed default), `storage/*` (`LocalFsStorageProvider` traversal/symlink-safe + `VercelBlobStorageProvider` `access: "private"`, zero public URLs, magic-byte validation), `email/*` (`DemoOutbox`, `Resend`, `SMTP`, token URL redaction, idempotency).
+- **Packages Added (Bun `1.4.5`):** `better-auth@1.7.32`, `@vercel/blob@3.0.1`, `resend@6.51.3`, `nodemailer@11.4.1`, `@types/nodemailer@8.0.2`.
 
-### Verified Vercel & Domain Baseline (Read-Only, Unchanged in Phase A/B1)
-- **Team:** `yorkstead` (`team_XI1IATFyIjpgaeG0p5De46v5`, Pro)
-- **Project:** `mobile-mechanic` (`prj_evcSOXpeNe9TlzAFNW6ltb2kuD0O`, Next.js, Node `26.x`, Fluid Compute, `iad1`)
-- **Custom Domain:** `mobile-mechanic.yorkstead.com` (`verified: true`, `misconfigured: false`, Cloudflare DNS A records `64.29.17.1` / `64.29.17.65`)
-- **Live Deployment:** `GET https://mobile-mechanic.yorkstead.com` → HTTP `200`, serving `dpl_CR5EH4xLvk6yoYVwSD3MeL1Hz3Mi` built from `yorkstead/mobile-mechanic@main` (`864afa20ccd8925f08d14d189ab8136d5307b7d5`).
-- **Protection & Env:** SSO protection `all_except_custom_domains`; **0 project env vars** configured; team-level Neon & Supabase integrations exist but are **not** linked to this project.
-- **GitHub Visibility:** Currently **`public`** (`isPrivate: false`); target posture is **`private`** (separate owner-approved operational action before pilot data/credentials).
-
-### Technical Gotchas to Remember in PR 2b+
-1. **Explicit `APP_MODE` required:** `parseRuntimeConfig()` throws `RuntimeConfigError` if `APP_MODE` is missing, empty, or invalid — every deployment (Vercel, Docker, CI) MUST explicitly set `APP_MODE` (`public-demo`, `client-demo`, `production`, or `self-hosted`).
-2. **Next.js 16 `next typegen`:** `src/app/layout.tsx` uses generated `LayoutProps`; `bun run typecheck` runs `next typegen && tsc --noEmit` so clean checkouts and CI pass before `next build`.
-3. **Next.js 16 `cacheComponents: true` & `partialPrefetching: true`:** Dynamic routes reading cookies/sessions, headers, tokens, or live DB rows must wrap dynamic reads in `<Suspense>` / avoid `export const dynamic = "force-dynamic"` (incompatible with `cacheComponents`).
-4. **Variable Google Fonts:** `Geist` and `Geist_Mono` in `src/app/layout.tsx` omit static `weight` arrays so Google Fonts serves the variable `wght@100..900` stylesheet (explicit static weight lists returned HTTP 400).
-5. **PostgreSQL `btree_gist` & `occupied_range`:** Deferred to **PR 3** migration when `appointments` is introduced. Store computed UTC `occupied_end_at` and define `occupied_range` as `tstzrange GENERATED ALWAYS AS (tstzrange(start_at, occupied_end_at, '[)')) STORED` to avoid PostgreSQL `STABLE` interval addition inside generated columns. Verify `btree_gist` on both Neon and local `postgres:16-alpine`.
-6. **Tenant-scoped demo reset (`PR 2b+`):** `PR 2a` intentionally ships zero HTTP reset route and zero global `TRUNCATE`. Every future PR adding tenant-scoped tables MUST add `tx.delete(table).where(eq(table.tenantId, targetTenantId))` in child-to-parent order inside `resetDemoDatabase()`. `POST /api/demo/reset` is wired in `PR 2b` once Better Auth sessions + `tenant_memberships` exist and must pass `{ isDemoMode: true, actorUserId, tenantId, role: "owner", source: "authenticated_session" }`.
-7. **Neon driver note:** `src/db/index.ts` uses `Pool` from `@neondatabase/serverless` (`drizzle-orm/neon-serverless`) to preserve interactive transaction support (`db.transaction(...)` / `SELECT ... FOR UPDATE`). Test against an isolated Neon dev branch once provisioned/authorized in a later phase.
-8. **Dedicated deployment posture:** Keep `tenant_id` defense-in-depth on every business table; do NOT introduce shared SaaS administration, multi-tenant control planes, or Stripe Connect in v1.
-9. **Bun version:** Use `bun@1.4.5` (installed in `$HOME/.bun/bin` on this devbox; pinned in `package.json` and `.github/workflows/ci.yml`).
+### Technical Gotchas to Remember in PR 3+
+1. **Explicit `APP_MODE` & `BETTER_AUTH_SECRET` required:** `parseRuntimeConfig()` requires explicit `APP_MODE`; auth routes and `getAuth()` fail closed unless `BETTER_AUTH_SECRET` is `>= 32` characters.
+2. **Next.js 16 `proxy.ts` + `cacheComponents`:** `src/proxy.ts` checks session cookie synchronously only (zero DB calls); `/login` and `/app` wrap dynamic reads in `<Suspense>`.
+3. **`reset-demo.ts` parity:** Every future PR adding tenant-scoped tables MUST add `tx.delete(table).where(eq(table.tenantId, targetTenantId))` in child-to-parent order (never global `TRUNCATE`).
+4. **PostgreSQL `btree_gist` & `occupied_range`:** Deferred to **PR 3** migration when `appointments` is introduced.
+5. **Private Vercel Blob store:** Provision any production Blob store explicitly with `--access private`; never expose raw blob URLs — stream strictly through PR 5's authorized `/api/files/[attachmentId]` route.
+6. **GitHub Visibility:** Repo is still **`public`** (`isPrivate: false`); switch to **`private`** before introducing pilot data, credentials, or production integrations.

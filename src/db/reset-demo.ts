@@ -2,21 +2,37 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { RuntimeConfig } from "@/config/runtime";
 import type { AppDatabase } from "./index";
-import { auditEvents, tenants, type NewTenant } from "./schema";
+import {
+  auditEvents,
+  customerAccessTokens,
+  notificationOutbox,
+  tenantMemberships,
+  tenants,
+  users,
+  type NewTenant,
+} from "./schema";
 
 /**
- * PR 2a Internal Demo Reset Core — NO HTTP endpoint exists in PR 2a.
- * `POST /api/demo/reset` is deferred to PR 2b once Better Auth sessions and
- * `tenant_memberships` verification are implemented.
+ * PR 2b Demo Reset Core — paired with authenticated `POST /api/demo/reset`.
+ * Preserves strictly tenant-scoped transactional reset (zero global TRUNCATE)
+ * and keeps `ON DELETE RESTRICT` integrity for `tenant_memberships`.
  */
 
 export const DEMO_TENANT_ID = "11111111-1111-4111-8111-111111111101";
+export const DEMO_OWNER_USER_ID = "demo-owner-user-01";
+export const DEMO_OWNER_EMAIL = "demo-owner@ridgeline-mobile.example";
+export const DEMO_OWNER_NAME = "Demo Mechanic Owner";
 
 /**
- * Child-to-parent order of tables managed by `resetDemoDatabase`.
+ * Child-to-parent order of tenant-scoped tables managed by `resetDemoDatabase`.
  * Update in lockstep with `src/db/schema.ts` in every PR that adds tables.
  */
-export const DEMO_RESET_TABLES = ["audit_events", "tenants"] as const;
+export const DEMO_RESET_TABLES = [
+  "notification_outbox",
+  "customer_access_tokens",
+  "audit_events",
+  "tenants",
+] as const;
 
 export const demoResetAuthContextSchema = z
   .object({
@@ -208,28 +224,66 @@ export async function resetDemoDatabase(params: {
     // `tx.delete(table).where(eq(table.tenantId, targetTenantId))` here
     // and NEVER use global TRUNCATE.
     await tx
+      .delete(notificationOutbox)
+      .where(eq(notificationOutbox.tenantId, targetTenantId));
+    await tx
+      .delete(customerAccessTokens)
+      .where(eq(customerAccessTokens.tenantId, targetTenantId));
+    await tx
       .delete(auditEvents)
       .where(eq(auditEvents.tenantId, targetTenantId));
-    await tx.delete(tenants).where(eq(tenants.id, targetTenantId));
 
-    const [insertedTenant] = await tx
+    // Upsert-reset only targetTenantId so active tenant_memberships FKs
+    // (ON DELETE RESTRICT) and any unrelated tenants remain intact.
+    const { id: _seedId, ...tenantResetValues } = seedTenant;
+    void _seedId;
+    const [upsertedTenant] = await tx
       .insert(tenants)
       .values(seedTenant)
+      .onConflictDoUpdate({
+        target: tenants.id,
+        set: {
+          ...tenantResetValues,
+          updatedAt: new Date(),
+        },
+      })
       .returning({ id: tenants.id, slug: tenants.slug });
 
-    if (!insertedTenant) {
+    if (!upsertedTenant) {
       throw new Error("Failed to seed demo tenant.");
     }
+
+    // Ensure the fictional demo owner user & membership exist (no hardcoded password).
+    await tx
+      .insert(users)
+      .values({
+        id: DEMO_OWNER_USER_ID,
+        name: DEMO_OWNER_NAME,
+        email: DEMO_OWNER_EMAIL,
+        emailVerified: true,
+      })
+      .onConflictDoNothing({ target: users.id });
+
+    await tx
+      .insert(tenantMemberships)
+      .values({
+        tenantId: upsertedTenant.id,
+        userId: DEMO_OWNER_USER_ID,
+        role: "owner",
+      })
+      .onConflictDoNothing({
+        target: [tenantMemberships.tenantId, tenantMemberships.userId],
+      });
 
     const [insertedAudit] = await tx
       .insert(auditEvents)
       .values({
-        tenantId: insertedTenant.id,
+        tenantId: upsertedTenant.id,
         actorType: "mechanic",
         actorId: verifiedAuth.actorUserId,
         action: "demo.reset",
         entityType: "tenant",
-        entityId: insertedTenant.id,
+        entityId: upsertedTenant.id,
         metadataJson: {
           appMode: params.runtimeConfig.appMode,
           source: verifiedAuth.source,
@@ -244,8 +298,8 @@ export async function resetDemoDatabase(params: {
     }
 
     return {
-      tenantId: insertedTenant.id,
-      slug: insertedTenant.slug,
+      tenantId: upsertedTenant.id,
+      slug: upsertedTenant.slug,
       tablesReset: DEMO_RESET_TABLES,
       auditEventId: insertedAudit.id,
     };

@@ -47,6 +47,12 @@ export interface RuntimeConfig {
   paymentProvider: PaymentProvider;
   branding: ResolvedCustomerTheme;
   terminology: TerminologyConfig;
+  betterAuthSecret?: string;
+  betterAuthUrl?: string;
+  emailFrom?: string;
+  resendApiKey?: string;
+  smtpUrl?: string;
+  blobReadWriteToken?: string;
 }
 
 export interface SafeRuntimeSummary {
@@ -352,6 +358,58 @@ export function parseRuntimeConfig(
     }
   }
 
+  const betterAuthSecret = normalizeOptional(env.BETTER_AUTH_SECRET);
+  if (betterAuthSecret && betterAuthSecret.length < 32) {
+    issues.push("BETTER_AUTH_SECRET must be at least 32 characters long.");
+  }
+
+  const rawBetterAuthUrl = normalizeOptional(env.BETTER_AUTH_URL);
+  let betterAuthUrl: string | undefined = appUrl;
+  if (rawBetterAuthUrl) {
+    try {
+      const parsedAuthUrl = new URL(rawBetterAuthUrl);
+      if (
+        parsedAuthUrl.protocol !== "http:" &&
+        parsedAuthUrl.protocol !== "https:"
+      ) {
+        issues.push("BETTER_AUTH_URL must use http:// or https://.");
+      } else {
+        betterAuthUrl = rawBetterAuthUrl;
+      }
+    } catch {
+      issues.push("BETTER_AUTH_URL must be a valid URL.");
+    }
+  }
+
+  const emailFrom = normalizeOptional(env.EMAIL_FROM);
+  if (emailFrom && !z.string().email().safeParse(emailFrom).success) {
+    issues.push("EMAIL_FROM must be a valid email address.");
+  }
+
+  const resendApiKey = normalizeOptional(env.RESEND_API_KEY);
+  if (isDemoMode && resendApiKey && resendApiKey.startsWith("re_")) {
+    issues.push(
+      `Live Resend credential detected in RESEND_API_KEY while APP_MODE is "${appMode}". Outbound email credentials are forbidden in demo modes.`,
+    );
+  }
+
+  const smtpUrl = normalizeOptional(env.SMTP_URL);
+  if (smtpUrl) {
+    try {
+      const parsedSmtpUrl = new URL(smtpUrl);
+      if (
+        parsedSmtpUrl.protocol !== "smtp:" &&
+        parsedSmtpUrl.protocol !== "smtps:"
+      ) {
+        issues.push("SMTP_URL must use the smtp:// or smtps:// protocol.");
+      }
+    } catch {
+      issues.push("SMTP_URL must be a valid SMTP connection URL.");
+    }
+  }
+
+  const blobReadWriteToken = normalizeOptional(env.BLOB_READ_WRITE_TOKEN);
+
   const terminology = parseTerminology(
     normalizeOptional(env.NEXT_PUBLIC_TERMS),
     issues,
@@ -388,7 +446,22 @@ export function parseRuntimeConfig(
     paymentProvider,
     branding,
     terminology,
+    betterAuthSecret,
+    betterAuthUrl,
+    emailFrom,
+    resendApiKey,
+    smtpUrl,
+    blobReadWriteToken,
   };
+}
+
+export function requireAuthSecret(config: RuntimeConfig): string {
+  if (!config.betterAuthSecret || config.betterAuthSecret.length < 32) {
+    throw new RuntimeConfigError([
+      "BETTER_AUTH_SECRET is required and must be at least 32 characters long.",
+    ]);
+  }
+  return config.betterAuthSecret;
 }
 
 let cachedRuntimeConfig: RuntimeConfig | undefined;

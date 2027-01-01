@@ -4,6 +4,7 @@ import {
   RuntimeConfigError,
   getSafeRuntimeSummary,
   parseRuntimeConfig,
+  requireAuthSecret,
 } from "../src/config/runtime";
 
 describe("Runtime configuration (four-mode isolation)", () => {
@@ -199,5 +200,47 @@ describe("Runtime configuration (four-mode isolation)", () => {
     ]);
     assert.ok(!JSON.stringify(summary).includes("secret"));
     assert.ok(!JSON.stringify(summary).includes("pw"));
+  });
+
+  test("requireAuthSecret fails closed when missing or short and demo modes reject live Resend keys", () => {
+    const noSecret = parseRuntimeConfig({ APP_MODE: "production" });
+    assert.throws(() => requireAuthSecret(noSecret), RuntimeConfigError);
+
+    assert.throws(
+      () =>
+        parseRuntimeConfig({
+          APP_MODE: "production",
+          BETTER_AUTH_SECRET: "too-short",
+        }),
+      RuntimeConfigError,
+    );
+
+    const strongSecret = "a".repeat(32);
+    const valid = parseRuntimeConfig({
+      APP_MODE: "production",
+      BETTER_AUTH_SECRET: strongSecret,
+      RESEND_API_KEY: "re_prod_secret_key_never_emit",
+      BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_secret",
+    });
+    assert.equal(requireAuthSecret(valid), strongSecret);
+    const summary = JSON.stringify(getSafeRuntimeSummary(valid));
+    assert.ok(!summary.includes(strongSecret));
+    assert.ok(!summary.includes("re_prod_secret_key_never_emit"));
+    assert.ok(!summary.includes("vercel_blob_rw_secret"));
+
+    const liveResend = "re_LIVE_DEMO_FORBIDDEN_999";
+    assert.throws(
+      () =>
+        parseRuntimeConfig({
+          APP_MODE: "public-demo",
+          RESEND_API_KEY: liveResend,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof RuntimeConfigError);
+        assert.ok(err.message.includes("RESEND_API_KEY"));
+        assert.ok(!err.message.includes(liveResend));
+        return true;
+      },
+    );
   });
 });
