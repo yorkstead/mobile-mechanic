@@ -24,6 +24,18 @@ export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
 export const PAYMENT_PROVIDERS = ["demo", "stripe"] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
+export const TRUSTED_PROXY_MODES = [
+  "none",
+  "vercel",
+  "reverse-proxy",
+] as const;
+export type TrustedProxyMode = (typeof TRUSTED_PROXY_MODES)[number];
+
+export interface TrustedProxyConfig {
+  mode: TrustedProxyMode;
+  hops: number;
+}
+
 export interface TerminologyConfig {
   job: string;
   vehicle: string;
@@ -45,8 +57,15 @@ export interface RuntimeConfig {
   photoStorageDir: string;
   emailProvider: EmailProvider;
   paymentProvider: PaymentProvider;
+  trustedProxy: TrustedProxyConfig;
   branding: ResolvedCustomerTheme;
   terminology: TerminologyConfig;
+  betterAuthSecret?: string;
+  betterAuthUrl?: string;
+  emailFrom?: string;
+  resendApiKey?: string;
+  smtpUrl?: string;
+  blobReadWriteToken?: string;
 }
 
 export interface SafeRuntimeSummary {
@@ -352,6 +371,100 @@ export function parseRuntimeConfig(
     }
   }
 
+  const betterAuthSecret = normalizeOptional(env.BETTER_AUTH_SECRET);
+  if (betterAuthSecret && betterAuthSecret.length < 32) {
+    issues.push("BETTER_AUTH_SECRET must be at least 32 characters long.");
+  }
+
+  const rawBetterAuthUrl = normalizeOptional(env.BETTER_AUTH_URL);
+  let betterAuthUrl: string | undefined = appUrl;
+  if (rawBetterAuthUrl) {
+    try {
+      const parsedAuthUrl = new URL(rawBetterAuthUrl);
+      if (
+        parsedAuthUrl.protocol !== "http:" &&
+        parsedAuthUrl.protocol !== "https:"
+      ) {
+        issues.push("BETTER_AUTH_URL must use http:// or https://.");
+      } else {
+        betterAuthUrl = rawBetterAuthUrl;
+      }
+    } catch {
+      issues.push("BETTER_AUTH_URL must be a valid URL.");
+    }
+  }
+
+  const emailFrom = normalizeOptional(env.EMAIL_FROM);
+  if (emailFrom && !z.string().email().safeParse(emailFrom).success) {
+    issues.push("EMAIL_FROM must be a valid email address.");
+  }
+
+  const resendApiKey = normalizeOptional(env.RESEND_API_KEY);
+  if (isDemoMode && resendApiKey && resendApiKey.startsWith("re_")) {
+    issues.push(
+      `Live Resend credential detected in RESEND_API_KEY while APP_MODE is "${appMode}". Outbound email credentials are forbidden in demo modes.`,
+    );
+  }
+
+  const smtpUrl = normalizeOptional(env.SMTP_URL);
+  if (smtpUrl) {
+    try {
+      const parsedSmtpUrl = new URL(smtpUrl);
+      if (
+        parsedSmtpUrl.protocol !== "smtp:" &&
+        parsedSmtpUrl.protocol !== "smtps:"
+      ) {
+        issues.push("SMTP_URL must use the smtp:// or smtps:// protocol.");
+      }
+    } catch {
+      issues.push("SMTP_URL must be a valid SMTP connection URL.");
+    }
+  }
+
+  const blobReadWriteToken = normalizeOptional(env.BLOB_READ_WRITE_TOKEN);
+
+  // Validate explicit trusted-proxy policy for client IP extraction.
+  const rawTrustedProxyMode = normalizeOptional(env.TRUSTED_PROXY_MODE);
+  let trustedProxyMode: TrustedProxyMode =
+    normalizeOptional(env.VERCEL) === "1" ? "vercel" : "none";
+  if (rawTrustedProxyMode) {
+    const parsedProxyMode = z.enum(TRUSTED_PROXY_MODES).safeParse(rawTrustedProxyMode);
+    if (!parsedProxyMode.success) {
+      issues.push(
+        `TRUSTED_PROXY_MODE must be one of ${TRUSTED_PROXY_MODES.join(", ")}.`,
+      );
+    } else {
+      trustedProxyMode = parsedProxyMode.data;
+    }
+  }
+
+  const rawTrustedProxyHops = normalizeOptional(env.TRUSTED_PROXY_HOPS);
+  let trustedProxyHops = trustedProxyMode === "none" ? 0 : 1;
+  if (trustedProxyMode === "none") {
+    if (rawTrustedProxyHops !== undefined && rawTrustedProxyHops !== "0") {
+      issues.push(
+        "TRUSTED_PROXY_HOPS requires TRUSTED_PROXY_MODE=reverse-proxy or vercel.",
+      );
+    }
+    trustedProxyHops = 0;
+  } else if (rawTrustedProxyHops !== undefined) {
+    if (!/^\d+$/.test(rawTrustedProxyHops)) {
+      issues.push("TRUSTED_PROXY_HOPS must be an integer between 1 and 10.");
+    } else {
+      const parsedHops = Number.parseInt(rawTrustedProxyHops, 10);
+      if (parsedHops < 1 || parsedHops > 10) {
+        issues.push("TRUSTED_PROXY_HOPS must be an integer between 1 and 10.");
+      } else {
+        trustedProxyHops = parsedHops;
+      }
+    }
+  }
+
+  const trustedProxy: TrustedProxyConfig = {
+    mode: trustedProxyMode,
+    hops: trustedProxyHops,
+  };
+
   const terminology = parseTerminology(
     normalizeOptional(env.NEXT_PUBLIC_TERMS),
     issues,
@@ -386,9 +499,25 @@ export function parseRuntimeConfig(
     photoStorageDir,
     emailProvider,
     paymentProvider,
+    trustedProxy,
     branding,
     terminology,
+    betterAuthSecret,
+    betterAuthUrl,
+    emailFrom,
+    resendApiKey,
+    smtpUrl,
+    blobReadWriteToken,
   };
+}
+
+export function requireAuthSecret(config: RuntimeConfig): string {
+  if (!config.betterAuthSecret || config.betterAuthSecret.length < 32) {
+    throw new RuntimeConfigError([
+      "BETTER_AUTH_SECRET is required and must be at least 32 characters long.",
+    ]);
+  }
+  return config.betterAuthSecret;
 }
 
 let cachedRuntimeConfig: RuntimeConfig | undefined;

@@ -4,6 +4,7 @@ import {
   RuntimeConfigError,
   getSafeRuntimeSummary,
   parseRuntimeConfig,
+  requireAuthSecret,
 } from "../src/config/runtime";
 
 describe("Runtime configuration (four-mode isolation)", () => {
@@ -199,5 +200,88 @@ describe("Runtime configuration (four-mode isolation)", () => {
     ]);
     assert.ok(!JSON.stringify(summary).includes("secret"));
     assert.ok(!JSON.stringify(summary).includes("pw"));
+  });
+
+  test("requireAuthSecret fails closed when missing or short and demo modes reject live Resend keys", () => {
+    const noSecret = parseRuntimeConfig({ APP_MODE: "production" });
+    assert.throws(() => requireAuthSecret(noSecret), RuntimeConfigError);
+
+    assert.throws(
+      () =>
+        parseRuntimeConfig({
+          APP_MODE: "production",
+          BETTER_AUTH_SECRET: "too-short",
+        }),
+      RuntimeConfigError,
+    );
+
+    const strongSecret = "a".repeat(32);
+    const valid = parseRuntimeConfig({
+      APP_MODE: "production",
+      BETTER_AUTH_SECRET: strongSecret,
+      RESEND_API_KEY: "re_prod_secret_key_never_emit",
+      BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_secret",
+    });
+    assert.equal(requireAuthSecret(valid), strongSecret);
+    const summary = JSON.stringify(getSafeRuntimeSummary(valid));
+    assert.ok(!summary.includes(strongSecret));
+    assert.ok(!summary.includes("re_prod_secret_key_never_emit"));
+    assert.ok(!summary.includes("vercel_blob_rw_secret"));
+
+    const liveResend = "re_LIVE_DEMO_FORBIDDEN_999";
+    assert.throws(
+      () =>
+        parseRuntimeConfig({
+          APP_MODE: "public-demo",
+          RESEND_API_KEY: liveResend,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof RuntimeConfigError);
+        assert.ok(err.message.includes("RESEND_API_KEY"));
+        assert.ok(!err.message.includes(liveResend));
+        return true;
+      },
+    );
+  });
+
+  test("validates trustedProxy defaults and rejects invalid TRUSTED_PROXY_MODE or TRUSTED_PROXY_HOPS", () => {
+    const localDefault = parseRuntimeConfig({ APP_MODE: "self-hosted" });
+    assert.deepEqual(localDefault.trustedProxy, { mode: "none", hops: 0 });
+
+    const vercelDefault = parseRuntimeConfig({
+      APP_MODE: "public-demo",
+      VERCEL: "1",
+    });
+    assert.deepEqual(vercelDefault.trustedProxy, { mode: "vercel", hops: 1 });
+
+    const reverseProxy = parseRuntimeConfig({
+      APP_MODE: "self-hosted",
+      TRUSTED_PROXY_MODE: "reverse-proxy",
+      TRUSTED_PROXY_HOPS: "2",
+    });
+    assert.deepEqual(reverseProxy.trustedProxy, {
+      mode: "reverse-proxy",
+      hops: 2,
+    });
+
+    const explicitNoneOverVercel = parseRuntimeConfig({
+      APP_MODE: "production",
+      VERCEL: "1",
+      TRUSTED_PROXY_MODE: "none",
+    });
+    assert.deepEqual(explicitNoneOverVercel.trustedProxy, {
+      mode: "none",
+      hops: 0,
+    });
+
+    for (const badEnv of [
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "cloudflare" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "none", TRUSTED_PROXY_HOPS: "1" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "0" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "11" },
+      { APP_MODE: "self-hosted", TRUSTED_PROXY_MODE: "reverse-proxy", TRUSTED_PROXY_HOPS: "abc" },
+    ]) {
+      assert.throws(() => parseRuntimeConfig(badEnv), RuntimeConfigError);
+    }
   });
 });
